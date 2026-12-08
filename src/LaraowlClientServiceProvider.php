@@ -83,6 +83,8 @@ use function array_keys;
 use function array_values;
 use function class_exists;
 use function defined;
+use function filter_var;
+use function max;
 use function microtime;
 
 /**
@@ -237,6 +239,8 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                     length: $this->laraowlConfig['ingest']['buffer_size'] ?? 500,
                 ),
                 app_url: $this->config->get('app.url'),
+                outbox: $this->makeOutbox(),
+                drainPerRequest: (int) ($this->laraowlConfig['offline']['drain_per_request'] ?? 5),
             ),
             sensor: new SensorManager(
                 executionState: $executionState,
@@ -273,6 +277,21 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         ));
     }
 
+    private function makeOutbox(): ?Outbox
+    {
+        $offline = $this->laraowlConfig['offline'] ?? [];
+
+        if (! filter_var($offline['enabled'] ?? true, FILTER_VALIDATE_BOOL)) {
+            return null;
+        }
+
+        return new Outbox(
+            path: ($offline['path'] ?? null) ?: $this->app->storagePath('laraowl'.DIRECTORY_SEPARATOR.'outbox'),
+            maxFiles: max(1, (int) ($offline['max_files'] ?? 1000)),
+            retryAfter: max(0, (int) ($offline['retry_after'] ?? 60)),
+        );
+    }
+
     private function handleAndClearRegisterException(): void
     {
         LaraowlClient::unrecoverableExceptionOccurred($this->registerException); // @phpstan-ignore argument.type
@@ -291,6 +310,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
     {
         $this->commands([
             Console\InstallCommand::class,
+            Console\SyncCommand::class,
         ]);
     }
 
@@ -299,6 +319,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         $this->app->booted(function () {
             $schedule = $this->app->make(\Illuminate\Console\Scheduling\Schedule::class);
             $schedule->call(new SecurityAuditSensor($this->core))->hourly();
+            $schedule->command('laraowl:sync --quiet')->everyMinute()->name('laraowl:sync')->withoutOverlapping();
         });
     }
 
