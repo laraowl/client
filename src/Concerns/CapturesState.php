@@ -36,6 +36,7 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\ErrorHandler\Error\FatalError;
+use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 use WeakMap;
@@ -530,8 +531,14 @@ trait CapturesState
      */
     public function captureRequestPreview(Request $request): void
     {
+        try {
+            $method = $request->getMethod();
+        } catch (SuspiciousOperationException) {
+            $method = $request->getRealMethod();
+        }
+
         $this->executionState->executionPreview = Str::tinyText(
-            $request->getMethod().' '.$request->getBaseUrl().$request->getPathInfo()
+            $method.' '.$request->getBaseUrl().$request->getPathInfo()
         );
     }
 
