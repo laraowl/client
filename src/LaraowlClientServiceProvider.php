@@ -296,6 +296,10 @@ final class LaraowlClientServiceProvider extends ServiceProvider
 
     private function registerSchedule(): void
     {
+        if (! $this->core->enabled()) {
+            return;
+        }
+
         $this->app->booted(function () {
             $schedule = $this->app->make(\Illuminate\Console\Scheduling\Schedule::class);
             $schedule->call(new SecurityAuditSensor($this->core))->hourly();
