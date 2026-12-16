@@ -15,6 +15,10 @@ return [
         'server_name' => env('LARAOWL_SERVER_NAME', gethostname()),
     ],
 
+    // Only accept traceparent behind an ingress that strips untrusted headers.
+    'accept_traceparent' => env('LARAOWL_ACCEPT_TRACEPARENT', false),
+    'trace_hosts' => array_filter(array_map('trim', explode(',', (string) env('LARAOWL_TRACE_HOSTS', '')))),
+
     // Privacy and Data Redaction
     'privacy' => [
         'capture_source_code' => env('LARAOWL_CAPTURE_SOURCE_CODE', true),
@@ -26,6 +30,8 @@ return [
     // Sampling Rates (1.0 = capture everything)
     'sampling' => [
         'requests' => (float) env('LARAOWL_SAMPLE_REQUESTS', 1.0),
+        'keep_errors' => env('LARAOWL_KEEP_HTTP_ERRORS', false),
+        'slow_ms' => (int) env('LARAOWL_KEEP_SLOW_MS', 0),
         'commands' => (float) env('LARAOWL_SAMPLE_COMMANDS', 1.0),
         'exceptions' => (float) env('LARAOWL_SAMPLE_EXCEPTIONS', 1.0),
         'tasks' => (float) env('LARAOWL_SAMPLE_TASKS', 1.0),

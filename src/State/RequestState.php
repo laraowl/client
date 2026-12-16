@@ -17,6 +17,10 @@ use function memory_get_peak_usage;
  */
 final class RequestState
 {
+    public ?string $parentSpan = null;
+
+    public ?string $workerId = null;
+
     public int $v = 1;
 
     /**
@@ -105,6 +109,8 @@ final class RequestState
 
     public function flush(): void
     {
+        $this->parentSpan = null;
+        $this->peakMemoryResolver = null;
         $this->routeAction = null;
         $this->exceptions = 0;
         $this->logs = 0;

@@ -10,6 +10,9 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Throwable;
 
+use function in_array;
+use function is_string;
+
 /**
  * @internal
  */
@@ -35,6 +38,14 @@ final class GuzzleMiddleware
 
         return function (RequestInterface $request, array $options) use ($handler): PromiseInterface {
             try {
+                if (! $request->hasHeader('traceparent')
+                    && in_array($request->getUri()->getHost(), $this->laraowl->config['trace_hosts'] ?? [], true)) {
+                    $trace = $this->laraowl->executionState->trace;
+                    $header = \Laraowl\Client\TraceParent::make(is_string($trace) ? $trace : $trace->jsonSerialize(), $this->laraowl->sampling());
+                    if ($header !== null) {
+                        $request = $request->withHeader('traceparent', $header);
+                    }
+                }
                 $startMicrotime = $this->laraowl->clock->microtime();
             } catch (Throwable $e) {
                 $this->laraowl->report($e, handled: true);

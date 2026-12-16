@@ -31,9 +31,13 @@ final class Core
     /**
      * @param  TState  $executionState
      * @param  array{
+     *     accept_traceparent?: bool,
+     *     trace_hosts?: array<int, string>,
      *     enabled: bool,
      *     sampling: array{
      *         requests: float,
+     *         keep_errors?: bool,
+     *         slow_ms?: int,
      *         commands: float,
      *         exceptions: float,
      *         scheduled_tasks: float,

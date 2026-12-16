@@ -103,9 +103,13 @@ final class LaraowlClientServiceProvider extends ServiceProvider
 
     /**
      * @var array{
+     *     accept_traceparent?: bool,
+     *     trace_hosts?: array<int, string>,
      *     enabled?: bool,
      *     sampling?: array{
      *        requests?: float,
+     *        keep_errors?: bool,
+     *        slow_ms?: int,
      *        commands?: float,
      *        exceptions?: float,
      *        tasks?: float,
@@ -256,8 +260,12 @@ final class LaraowlClientServiceProvider extends ServiceProvider
             uuid: $uuid,
             config: [
                 'enabled' => $this->laraowlConfig['enabled'] ?? true,
+                'accept_traceparent' => $this->laraowlConfig['accept_traceparent'] ?? false,
+                'trace_hosts' => $this->laraowlConfig['trace_hosts'] ?? [],
                 'sampling' => [
                     'requests' => $this->laraowlConfig['sampling']['requests'] ?? 1.0,
+                    'keep_errors' => $this->laraowlConfig['sampling']['keep_errors'] ?? false,
+                    'slow_ms' => $this->laraowlConfig['sampling']['slow_ms'] ?? 0,
                     'commands' => $this->laraowlConfig['sampling']['commands'] ?? 1.0,
                     'exceptions' => $this->laraowlConfig['sampling']['exceptions'] ?? 1.0,
                     'scheduled_tasks' => $this->laraowlConfig['sampling']['tasks'] ?? 1.0,

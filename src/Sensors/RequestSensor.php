@@ -28,6 +28,7 @@ use function is_int;
 use function is_numeric;
 use function is_string;
 use function json_encode;
+use function memory_get_usage;
 use function rescue;
 use function sort;
 use function strlen;
@@ -113,6 +114,10 @@ final class RequestSensor
                     'deploy' => $this->requestState->deploy,
                     'server' => $this->requestState->server,
                     '_group' => hash('xxh128', implode('|', $record->routeMethods).",{$record->routeDomain},{$record->routePath}"),
+                    'worker_id' => $this->requestState->workerId,
+                    'memory_bytes' => memory_get_usage(),
+                    'execution_id' => $this->requestState->id(),
+                    'parent_span' => $this->requestState->parentSpan,
                     'trace_id' => $this->requestState->trace,
                     'user' => $this->requestState->user->id(),
                     // --- //

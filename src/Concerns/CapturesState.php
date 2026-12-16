@@ -43,12 +43,14 @@ use WeakMap;
 
 use function array_shift;
 use function array_unshift;
+use function bin2hex;
 use function debug_backtrace;
 use function env;
 use function in_array;
 use function memory_reset_peak_usage;
 use function preg_match;
 use function preg_split;
+use function random_bytes;
 use function random_int;
 use function str_replace;
 use function trim;
@@ -61,6 +63,8 @@ use function trim;
 trait CapturesState
 {
     private bool $sampling = true;
+
+    private bool $canPromoteRequest = false;
 
     private bool $paused = false;
 
@@ -81,11 +85,13 @@ trait CapturesState
      */
     public function sample(float $rate = 1.0): void
     {
+        $this->canPromoteRequest = false;
+
         if ($rate < 0 || $rate > 1) {
             $rate = 0.0;
         }
 
-        $sample = (random_int(0, PHP_INT_MAX) / PHP_INT_MAX) <= $rate;
+        $sample = $rate >= 1 || ($rate > 0 && random_int(0, PHP_INT_MAX) / PHP_INT_MAX < $rate);
 
         $this->sampling = $sample;
 
@@ -115,7 +121,9 @@ trait CapturesState
      */
     public function configureRequestSampling(): void
     {
-        $this->sample($this->config['sampling']['requests']);
+        $rate = $this->config['sampling']['requests'];
+        $this->sample($rate);
+        $this->canPromoteRequest = $rate > 0 && $rate < 1;
     }
 
     /**
@@ -255,7 +263,9 @@ trait CapturesState
         }
 
         if (! $this->sampling) {
+            $eligible = $this->canPromoteRequest;
             $this->sample($this->config['sampling']['exceptions']);
+            $this->canPromoteRequest = $eligible;
         }
 
         try {
@@ -511,7 +521,22 @@ trait CapturesState
             $this->ignore(static fn () => ($callback)($record));
         }
 
+        $this->promoteRequest($record->statusCode, $record->duration);
         $this->ingest->write($resolver());
+    }
+
+    private function promoteRequest(int $status, int $microseconds): void
+    {
+        if ($this->sampling || ! $this->canPromoteRequest) {
+            return;
+        }
+
+        $policy = $this->config['sampling'];
+        $slowMs = $policy['slow_ms'] ?? 0;
+        if (($status >= 400 && ($policy['keep_errors'] ?? false))
+            || ($slowMs > 0 && $microseconds >= $slowMs * 1000)) {
+            $this->sample(1.0);
+        }
     }
 
     /**
@@ -731,6 +756,9 @@ trait CapturesState
         /** @var Core<RequestState> $this */
         $this->flush();
         $this->resume();
+        $this->sample();
+        Compatibility::addUserIdToContext('');
+        $this->executionState->workerId ??= bin2hex(random_bytes(8));
         memory_reset_peak_usage();
 
         $timestamp = $this->clock->microtime();
