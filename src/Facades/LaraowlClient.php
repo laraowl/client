@@ -3,11 +3,13 @@
 namespace Laraowl\Client\Facades;
 
 use Illuminate\Support\Facades\Facade;
+use Laraowl\Client\Core;
 use Throwable;
 
 use function call_user_func;
 
 /**
+ * @method static void event(string $name, array<string, scalar|null> $properties = [])
  * @method static void user(callable $callback)
  * @method static callable guzzleMiddleware()
  * @method static void digest()
@@ -38,7 +40,7 @@ use function call_user_func;
  * @method static void rejectQueries(callable $callback)
  * @method static void rejectQueuedJobs(callable $callback)
  *
- * @see \Laraowl\Client\Core
+ * @see Core
  */
 final class LaraowlClient extends Facade
 {
@@ -52,7 +54,7 @@ final class LaraowlClient extends Facade
      */
     public static function getFacadeAccessor(): string
     {
-        return \Laraowl\Client\Core::class;
+        return Core::class;
     }
 
     /**

@@ -5,6 +5,8 @@ return [
     // Enable or disable monitoring
     'enabled' => env('LARAOWL_ENABLED', true),
 
+    'monitor_queues' => array_values(array_filter(array_map('trim', explode(',', (string) env('LARAOWL_MONITOR_QUEUES', ''))), 'strlen')),
+
     // Application Token and Server URL
     'token' => env('LARAOWL_TOKEN'),
     'server_url' => env('LARAOWL_SERVER_URL', 'https://laraowl.test'),

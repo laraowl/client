@@ -1,4 +1,6 @@
 parameters:
+  scanFiles:
+    - tests/phpstan/optional.php
   paths:
     - src
   level: max

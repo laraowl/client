@@ -240,7 +240,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                 buffer: new RecordsBuffer(
                     length: $this->laraowlConfig['ingest']['buffer_size'] ?? 500,
                 ),
-                app_url: $this->config->get('app.url'),
+                app_url: is_string($url = $this->config->get('app.url')) ? $url : null,
             ),
             sensor: new SensorManager(
                 executionState: $executionState,
@@ -306,6 +306,10 @@ final class LaraowlClientServiceProvider extends ServiceProvider
     {
         $this->app->booted(function () {
             $schedule = $this->app->make(\Illuminate\Console\Scheduling\Schedule::class);
+            $queues = config('laraowl.monitor_queues', []);
+            if ($this->core->enabled() && is_array($queues) && $queues !== []) {
+                $schedule->call(new Sensors\QueueDepthSensor($this->core, $queues))->name('laraowl:queue-depth')->everyMinute();
+            }
             $schedule->call(new SecurityAuditSensor($this->core))->hourly();
         });
     }

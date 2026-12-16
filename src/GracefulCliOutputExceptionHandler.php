@@ -3,12 +3,13 @@
 namespace Laraowl\Client;
 
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Http\Request;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
-use Symfony\Component\Console\Output\StreamOutput;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 use function date;
-use function LaraowlClient\fwrite_all;
 
 /**
  * @internal
@@ -45,8 +46,8 @@ final class GracefulCliOutputExceptionHandler implements ExceptionHandler
     }
 
     /**
-     * @param  \Illuminate\Http\Request  $request
-     * @return \Symfony\Component\HttpFoundation\Response
+     * @param  Request  $request
+     * @return Response
      */
     public function render($request, Throwable $e)
     {
@@ -54,7 +55,7 @@ final class GracefulCliOutputExceptionHandler implements ExceptionHandler
     }
 
     /**
-     * @param  \Symfony\Component\Console\Output\OutputInterface  $output
+     * @param  OutputInterface  $output
      */
     public function renderForConsole($output, Throwable $e): void
     {
@@ -62,9 +63,7 @@ final class GracefulCliOutputExceptionHandler implements ExceptionHandler
             ? $output->getErrorOutput()
             : $output;
 
-        $writeLine = $output instanceof StreamOutput
-            ? static fn (string $message) => fwrite_all($output->getStream(), $message.PHP_EOL)
-            : static fn (string $message) => $output->write($message.PHP_EOL);
+        $writeLine = static fn (string $message) => $output->writeln($message, OutputInterface::OUTPUT_RAW);
 
         if ($this->shuttingDown) {
             $writeLine(date('Y-m-d H:i:s').' [WARNING] An unhandled error occurred while shutting down.');
