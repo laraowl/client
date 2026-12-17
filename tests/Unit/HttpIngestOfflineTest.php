@@ -15,6 +15,7 @@ use function is_file;
 use function microtime;
 use function random_bytes;
 use function rmdir;
+use function str_repeat;
 use function sys_get_temp_dir;
 use function unlink;
 
@@ -77,5 +78,17 @@ final class HttpIngestOfflineTest extends TestCase
 
         $this->assertSame(0, $ingest->sync());
         $this->assertSame(1, $outbox->count());
+    }
+
+    public function test_a_batch_over_the_byte_limit_is_not_kept_and_does_not_break_the_app(): void
+    {
+        $outbox = new Outbox($this->path, maxBytes: 10);
+        $ingest = new HttpIngest('http://127.0.0.1:1', 'token', 1.0, new RecordsBuffer(10), outbox: $outbox);
+
+        $ingest->write(['t' => 'request', 'data' => str_repeat('x', 1000)]);
+        $ingest->digest();
+
+        $this->assertTrue($outbox->isEmpty());
+        $this->assertTrue($outbox->isOffline());
     }
 }

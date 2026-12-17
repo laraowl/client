@@ -13,6 +13,7 @@ use Throwable;
 
 use function app;
 use function config;
+use function count;
 use function json_decode;
 use function json_encode;
 use function now;
@@ -247,13 +248,13 @@ final class HttpIngest implements IngestContract
 
         // Offline a moment ago: keep the records locally without waiting on the network.
         if ($this->outbox->isOffline()) {
-            $this->outbox->store($records);
+            $this->keep($records);
 
             return;
         }
 
         if (! $this->send($records)) {
-            $this->outbox->store($records);
+            $this->keep($records);
 
             return;
         }
@@ -309,26 +310,42 @@ final class HttpIngest implements IngestContract
         }
     }
 
+    /**
+     * @param  array<mixed>  $records
+     */
+    private function keep(array $records): void
+    {
+        /** @var Outbox $outbox */
+        $outbox = $this->outbox;
+
+        /** @var list<array<mixed>> $records */
+        if (! $outbox->store($records)) {
+            $this->log('warning', 'Laraowl could not keep a batch of '.count($records).' records offline: it is larger than the outbox byte limit or the outbox is not writable.');
+        }
+    }
+
     private function wentOffline(Throwable $e): void
     {
-        if ($this->outbox === null) {
+        $outbox = $this->outbox;
+
+        if ($outbox === null) {
             $this->log('error', 'Laraowl Ingest Error: '.$e->getMessage());
 
             return;
         }
 
         // Log once per offline period, not on every request.
-        if (! $this->outbox->isOffline()) {
+        if (! $outbox->isOffline()) {
             $this->log('warning', 'Laraowl is offline, records are kept locally: '.$e->getMessage());
         }
 
-        $this->outbox->markOffline();
+        $outbox->markOffline();
     }
 
     private function log(string $level, string $message): void
     {
         try {
-            Log::{$level}($message);
+            Log::log($level, $message);
         } catch (Throwable) {
             // Logging must never break the app.
         }

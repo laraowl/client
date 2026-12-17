@@ -5,6 +5,8 @@ namespace Laraowl\Client\Console;
 use Illuminate\Console\Command;
 use Laraowl\Client\Core;
 use Laraowl\Client\HttpIngest;
+use Laraowl\Client\State\CommandState;
+use Laraowl\Client\State\RequestState;
 
 use function max;
 
@@ -14,6 +16,9 @@ class SyncCommand extends Command
 
     protected $description = 'Send the records kept offline to the Laraowl server';
 
+    /**
+     * @param  Core<RequestState|CommandState>  $core
+     */
     public function handle(Core $core): int
     {
         $ingest = $core->ingest;
