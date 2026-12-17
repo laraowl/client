@@ -72,4 +72,29 @@ return [
         'queue' => env('LARAOWL_QUEUE'),
         'delay' => (int) env('LARAOWL_QUEUE_DELAY', 0),
     ],
+
+    // Offline outbox: when the server cannot be reached, records are kept on
+    // this machine and sent once it is online again (desktop and mobile apps).
+    //
+    // Off by default: telemetry can hold sensitive data (queries, payloads,
+    // exceptions), so writing it to local disk is opt-in. When enabled, the
+    // directory is created with owner-only permissions (0700) and every file,
+    // temporary files included, with 0600 on Unix.
+    //
+    // The outbox keeps at most max_files batches and max_bytes bytes
+    // (compressed size on disk); past either limit the oldest batches are
+    // dropped first. A single batch larger than max_bytes on its own is not
+    // kept at all (a warning is logged), because storing it would push out
+    // every other batch and still break the limit.
+    'offline' => [
+        'enabled' => env('LARAOWL_OFFLINE', false),
+        'path' => env('LARAOWL_OFFLINE_PATH'), // default: storage/laraowl/outbox
+        'max_files' => (int) env('LARAOWL_OFFLINE_MAX_FILES', 1000), // oldest are dropped first
+        'max_bytes' => (int) env('LARAOWL_OFFLINE_MAX_BYTES', 50 * 1024 * 1024), // 50 MB, oldest are dropped first
+        'retry_after' => (int) env('LARAOWL_OFFLINE_RETRY_AFTER', 60), // seconds to skip the network after a failure
+        'drain_per_request' => (int) env('LARAOWL_OFFLINE_DRAIN', 5), // kept batches sent with each successful send
+        'claim_timeout' => (int) env('LARAOWL_OFFLINE_CLAIM_TIMEOUT', 300), // seconds before a batch claimed by a crashed process is sent again
+        'directory_permissions' => env('LARAOWL_OFFLINE_DIRECTORY_PERMISSIONS', '0700'),
+        'file_permissions' => env('LARAOWL_OFFLINE_FILE_PERMISSIONS', '0600'),
+    ],
 ];

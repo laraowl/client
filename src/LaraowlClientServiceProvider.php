@@ -83,7 +83,13 @@ use function array_keys;
 use function array_values;
 use function class_exists;
 use function defined;
+use function filter_var;
+use function is_int;
+use function is_string;
+use function max;
 use function microtime;
+use function octdec;
+use function preg_match;
 
 /**
  * @internal
@@ -131,6 +137,17 @@ final class LaraowlClientServiceProvider extends ServiceProvider
      *         redact_headers?: string[],
      *     },
      *     ingest?: array{ timeout?: float|int, buffer_size?: int },
+     *     offline?: array{
+     *         enabled?: bool|string|null,
+     *         path?: string|null,
+     *         max_files?: int,
+     *         max_bytes?: int,
+     *         retry_after?: int,
+     *         drain_per_request?: int,
+     *         claim_timeout?: int,
+     *         directory_permissions?: int|string|null,
+     *         file_permissions?: int|string|null,
+     *     },
      *  }
      */
     private array $laraowlConfig;
@@ -241,6 +258,8 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                     length: $this->laraowlConfig['ingest']['buffer_size'] ?? 500,
                 ),
                 app_url: is_string($url = $this->config->get('app.url')) ? $url : null,
+                outbox: $this->makeOutbox(),
+                drainPerRequest: (int) ($this->laraowlConfig['offline']['drain_per_request'] ?? 5),
             ),
             sensor: new SensorManager(
                 executionState: $executionState,
@@ -281,6 +300,49 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         ));
     }
 
+    private function makeOutbox(): ?Outbox
+    {
+        if (! $this->offlineEnabled()) {
+            return null;
+        }
+
+        $offline = $this->laraowlConfig['offline'] ?? [];
+
+        return new Outbox(
+            path: ($offline['path'] ?? null) ?: $this->app->storagePath('laraowl'.DIRECTORY_SEPARATOR.'outbox'),
+            maxFiles: max(1, (int) ($offline['max_files'] ?? 1000)),
+            retryAfter: max(0, (int) ($offline['retry_after'] ?? 60)),
+            maxBytes: max(1, (int) ($offline['max_bytes'] ?? 50 * 1024 * 1024)),
+            directoryPermissions: $this->permissions($offline['directory_permissions'] ?? null, 0700),
+            filePermissions: $this->permissions($offline['file_permissions'] ?? null, 0600),
+            claimTimeout: max(1, (int) ($offline['claim_timeout'] ?? 300)),
+        );
+    }
+
+    /**
+     * Local persistence of telemetry is opt-in.
+     */
+    private function offlineEnabled(): bool
+    {
+        return filter_var($this->laraowlConfig['offline']['enabled'] ?? false, FILTER_VALIDATE_BOOL);
+    }
+
+    /**
+     * Read a Unix permission mode given as an octal string ("0700") or an int (0700).
+     */
+    private function permissions(mixed $value, int $default): int
+    {
+        if (is_int($value)) {
+            return $value & 0777;
+        }
+
+        if (is_string($value) && preg_match('/^0?[0-7]{3}$/', $value) === 1) {
+            return (int) octdec($value);
+        }
+
+        return $default;
+    }
+
     private function handleAndClearRegisterException(): void
     {
         LaraowlClient::unrecoverableExceptionOccurred($this->registerException); // @phpstan-ignore argument.type
@@ -299,6 +361,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
     {
         $this->commands([
             Console\InstallCommand::class,
+            Console\SyncCommand::class,
         ]);
     }
 
@@ -315,6 +378,9 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                 $schedule->call(new Sensors\QueueDepthSensor($this->core, $queues))->name('laraowl:queue-depth')->everyMinute();
             }
             $schedule->call(new SecurityAuditSensor($this->core))->hourly();
+            if ($this->offlineEnabled()) {
+                $schedule->command('laraowl:sync --quiet')->everyMinute()->name('laraowl:sync')->withoutOverlapping();
+            }
         });
     }
 

@@ -3,6 +3,7 @@
 namespace Laraowl\Client;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Log;
@@ -12,6 +13,7 @@ use Throwable;
 
 use function app;
 use function config;
+use function count;
 use function json_decode;
 use function json_encode;
 use function now;
@@ -29,6 +31,8 @@ final class HttpIngest implements IngestContract
         private float $timeout,
         public RecordsBuffer $buffer,
         private ?string $app_url = null,
+        private ?Outbox $outbox = null,
+        private int $drainPerRequest = 5,
     ) {
         //
     }
@@ -204,15 +208,73 @@ final class HttpIngest implements IngestContract
     }
 
     /**
+     * Send every batch kept in the outbox now, ignoring the offline pause.
+     *
+     * @return int the number of batches sent
+     */
+    public function sync(?int $limit = null): int
+    {
+        if ($this->outbox === null) {
+            return 0;
+        }
+
+        $sent = $this->outbox->drain(fn (array $records) => $this->send($records), $limit);
+
+        if ($this->outbox->isEmpty()) {
+            $this->outbox->markOnline();
+        }
+
+        return $sent;
+    }
+
+    public function outbox(): ?Outbox
+    {
+        return $this->outbox;
+    }
+
+    /**
      * @internal Used by {@see TransmitRecords} to send an already-bufferred
      * batch from the queue worker, and by the synchronous fallback in
-     * {@see digest()}.
+     * {@see digest()}. Keeps the batch in the outbox when the server cannot
+     * be reached.
      */
     public function transmitBatch(array $records): void
+    {
+        if ($this->outbox === null) {
+            $this->send($records);
+
+            return;
+        }
+
+        // Offline a moment ago: keep the records locally without waiting on the network.
+        if ($this->outbox->isOffline()) {
+            $this->keep($records);
+
+            return;
+        }
+
+        if (! $this->send($records)) {
+            $this->keep($records);
+
+            return;
+        }
+
+        // Back online: send a few kept batches too, the rest on later requests or laraowl:sync.
+        if (! $this->outbox->isEmpty()) {
+            $this->sync($this->drainPerRequest);
+        }
+    }
+
+    /**
+     * @param  list<array<mixed>>  $records
+     * @return bool false when the batch should be kept and sent again later
+     */
+    private function send(array $records): bool
     {
         $client = new Client([
             'base_uri' => $this->endpoint,
             'timeout' => $this->timeout,
+            'connect_timeout' => $this->timeout,
         ]);
 
         try {
@@ -226,8 +288,66 @@ final class HttpIngest implements IngestContract
                     'records' => $records,
                 ],
             ]);
+
+            return true;
+        } catch (BadResponseException $e) {
+            $status = $e->getResponse()->getStatusCode();
+
+            // Server busy or down: keep and retry. Anything else (bad token, bad data) will never pass.
+            if ($status >= 500 || $status === 408 || $status === 429) {
+                $this->wentOffline($e);
+
+                return false;
+            }
+
+            $this->log('error', 'Laraowl Ingest Error: '.$e->getMessage());
+
+            return true;
         } catch (GuzzleException|Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Laraowl Ingest Error: '.$e->getMessage()."\n".$e->getTraceAsString());
+            $this->wentOffline($e);
+
+            return $this->outbox === null;
+        }
+    }
+
+    /**
+     * @param  array<mixed>  $records
+     */
+    private function keep(array $records): void
+    {
+        /** @var Outbox $outbox */
+        $outbox = $this->outbox;
+
+        /** @var list<array<mixed>> $records */
+        if (! $outbox->store($records)) {
+            $this->log('warning', 'Laraowl could not keep a batch of '.count($records).' records offline: it is larger than the outbox byte limit or the outbox is not writable.');
+        }
+    }
+
+    private function wentOffline(Throwable $e): void
+    {
+        $outbox = $this->outbox;
+
+        if ($outbox === null) {
+            $this->log('error', 'Laraowl Ingest Error: '.$e->getMessage());
+
+            return;
+        }
+
+        // Log once per offline period, not on every request.
+        if (! $outbox->isOffline()) {
+            $this->log('warning', 'Laraowl is offline, records are kept locally: '.$e->getMessage());
+        }
+
+        $outbox->markOffline();
+    }
+
+    private function log(string $level, string $message): void
+    {
+        try {
+            Log::log($level, $message);
+        } catch (Throwable) {
+            // Logging must never break the app.
         }
     }
 }
