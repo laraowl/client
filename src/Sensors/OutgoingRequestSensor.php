@@ -33,6 +33,8 @@ final class OutgoingRequestSensor
         $duration = (int) round(($endMicrotime - $startMicrotime) * 1_000_000);
         $uri = $request->getUri()->withUserInfo('', null);
 
+        $span = \Laraowl\Client\TraceParent::parse($request->getHeaderLine('traceparent'))[1] ?? null;
+
         return [
             $record = new OutgoingRequest(
                 method: $request->getMethod(),
@@ -42,7 +44,7 @@ final class OutgoingRequestSensor
                 responseSize: $this->resolveMessageSize($response) ?? 0,
                 statusCode: $response->getStatusCode(),
             ),
-            function () use ($startMicrotime, $uri, $record) {
+            function () use ($startMicrotime, $uri, $record, $span) {
                 $this->executionState->outgoingRequests++;
 
                 return [
@@ -52,6 +54,7 @@ final class OutgoingRequestSensor
                     'deploy' => $this->executionState->deploy,
                     'server' => $this->executionState->server,
                     '_group' => hash('xxh128', $uri->getHost()),
+                    'span' => $span,
                     'trace_id' => $this->executionState->trace,
                     'execution_source' => $this->executionState->source,
                     'execution_id' => $this->executionState->id(),

@@ -5,6 +5,8 @@ return [
     // Enable or disable monitoring
     'enabled' => env('LARAOWL_ENABLED', true),
 
+    'monitor_queues' => array_values(array_filter(array_map('trim', explode(',', (string) env('LARAOWL_MONITOR_QUEUES', ''))), 'strlen')),
+
     // Application Token and Server URL
     'token' => env('LARAOWL_TOKEN'),
     'server_url' => env('LARAOWL_SERVER_URL', 'https://laraowl.test'),
@@ -14,6 +16,10 @@ return [
         'deploy_id' => env('LARAOWL_DEPLOY'),
         'server_name' => env('LARAOWL_SERVER_NAME', gethostname()),
     ],
+
+    // Only accept traceparent behind an ingress that strips untrusted headers.
+    'accept_traceparent' => env('LARAOWL_ACCEPT_TRACEPARENT', false),
+    'trace_hosts' => array_filter(array_map('trim', explode(',', (string) env('LARAOWL_TRACE_HOSTS', '')))),
 
     // Privacy and Data Redaction
     'privacy' => [
@@ -26,6 +32,8 @@ return [
     // Sampling Rates (1.0 = capture everything)
     'sampling' => [
         'requests' => (float) env('LARAOWL_SAMPLE_REQUESTS', 1.0),
+        'keep_errors' => env('LARAOWL_KEEP_HTTP_ERRORS', false),
+        'slow_ms' => (int) env('LARAOWL_KEEP_SLOW_MS', 0),
         'commands' => (float) env('LARAOWL_SAMPLE_COMMANDS', 1.0),
         'exceptions' => (float) env('LARAOWL_SAMPLE_EXCEPTIONS', 1.0),
         'tasks' => (float) env('LARAOWL_SAMPLE_TASKS', 1.0),

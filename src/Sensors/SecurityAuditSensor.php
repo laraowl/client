@@ -14,6 +14,8 @@ use function config;
 use function count;
 use function implode;
 use function in_array;
+use function is_array;
+use function is_string;
 use function json_decode;
 use function md5;
 use function md5_file;
@@ -54,6 +56,7 @@ final class SecurityAuditSensor
         $this->core->record('security-audit', $audit);
     }
 
+    /** @return array<string, mixed> */
     private function auditFileIntegrity(): array
     {
         $filesToAudit = [
@@ -93,6 +96,7 @@ final class SecurityAuditSensor
         return $hashes;
     }
 
+    /** @return array<string, mixed> */
     private function auditEnvironment(): array
     {
         return [
@@ -107,6 +111,7 @@ final class SecurityAuditSensor
         ];
     }
 
+    /** @return array<string, mixed> */
     private function auditPublicFolder(): array
     {
         $suspiciousFiles = [
@@ -143,6 +148,7 @@ final class SecurityAuditSensor
         );
     }
 
+    /** @return array<string, mixed> */
     private function auditDependencies(): array
     {
         $path = base_path('composer.lock');
@@ -153,7 +159,14 @@ final class SecurityAuditSensor
         $lock = json_decode(File::get($path), true);
         $packages = [];
 
-        foreach ($lock['packages'] ?? [] as $package) {
+        if (! is_array($lock) || ! is_array($lock['packages'] ?? null)) {
+            return [];
+        }
+
+        foreach ($lock['packages'] as $package) {
+            if (! is_array($package) || ! is_string($package['name'] ?? null) || ! is_string($package['version'] ?? null)) {
+                continue;
+            }
             $packages[$package['name']] = $package['version'];
         }
 

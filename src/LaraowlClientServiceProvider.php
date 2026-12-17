@@ -105,9 +105,13 @@ final class LaraowlClientServiceProvider extends ServiceProvider
 
     /**
      * @var array{
+     *     accept_traceparent?: bool,
+     *     trace_hosts?: array<int, string>,
      *     enabled?: bool,
      *     sampling?: array{
      *        requests?: float,
+     *        keep_errors?: bool,
+     *        slow_ms?: int,
      *        commands?: float,
      *        exceptions?: float,
      *        tasks?: float,
@@ -238,7 +242,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                 buffer: new RecordsBuffer(
                     length: $this->laraowlConfig['ingest']['buffer_size'] ?? 500,
                 ),
-                app_url: $this->config->get('app.url'),
+                app_url: is_string($url = $this->config->get('app.url')) ? $url : null,
                 outbox: $this->makeOutbox(),
                 drainPerRequest: (int) ($this->laraowlConfig['offline']['drain_per_request'] ?? 5),
             ),
@@ -260,8 +264,12 @@ final class LaraowlClientServiceProvider extends ServiceProvider
             uuid: $uuid,
             config: [
                 'enabled' => $this->laraowlConfig['enabled'] ?? true,
+                'accept_traceparent' => $this->laraowlConfig['accept_traceparent'] ?? false,
+                'trace_hosts' => $this->laraowlConfig['trace_hosts'] ?? [],
                 'sampling' => [
                     'requests' => $this->laraowlConfig['sampling']['requests'] ?? 1.0,
+                    'keep_errors' => $this->laraowlConfig['sampling']['keep_errors'] ?? false,
+                    'slow_ms' => $this->laraowlConfig['sampling']['slow_ms'] ?? 0,
                     'commands' => $this->laraowlConfig['sampling']['commands'] ?? 1.0,
                     'exceptions' => $this->laraowlConfig['sampling']['exceptions'] ?? 1.0,
                     'scheduled_tasks' => $this->laraowlConfig['sampling']['tasks'] ?? 1.0,
@@ -316,8 +324,16 @@ final class LaraowlClientServiceProvider extends ServiceProvider
 
     private function registerSchedule(): void
     {
+        if (! $this->core->enabled()) {
+            return;
+        }
+
         $this->app->booted(function () {
             $schedule = $this->app->make(\Illuminate\Console\Scheduling\Schedule::class);
+            $queues = config('laraowl.monitor_queues', []);
+            if ($this->core->enabled() && is_array($queues) && $queues !== []) {
+                $schedule->call(new Sensors\QueueDepthSensor($this->core, $queues))->name('laraowl:queue-depth')->everyMinute();
+            }
             $schedule->call(new SecurityAuditSensor($this->core))->hourly();
             $schedule->command('laraowl:sync --quiet')->everyMinute()->name('laraowl:sync')->withoutOverlapping();
         });

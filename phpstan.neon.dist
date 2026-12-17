@@ -1,10 +1,6 @@
 parameters:
+  scanFiles:
+    - tests/phpstan/optional.php
   paths:
     - src
   level: max
-  ignoreErrors:
-    -
-      identifier: "nullCoalesce.offset"
-      path: src/Ingest.php
-      count: 1
-      reportUnmatched: false

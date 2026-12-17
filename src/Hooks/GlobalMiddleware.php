@@ -39,6 +39,13 @@ final class GlobalMiddleware
         $this->hasHandledRequest = true;
 
         try {
+            if ($this->laraowl->config['accept_traceparent'] ?? false) {
+                $parent = \Laraowl\Client\TraceParent::parse((string) $request->headers->get('traceparent'));
+                if ($parent !== null) {
+                    [$this->laraowl->executionState->trace, $this->laraowl->executionState->parentSpan] = $parent;
+                    Compatibility::addTraceIdToContext($parent[0]);
+                }
+            }
             $this->laraowl->configureRequestSampling();
         } catch (Throwable $e) {
             LaraowlClient::unrecoverableExceptionOccurred($e);
