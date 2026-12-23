@@ -3,15 +3,19 @@
 namespace Laraowl\Client;
 
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Log;
 use Laraowl\Client\Contracts\Ingest as IngestContract;
 use Laraowl\Client\Jobs\TransmitRecords;
+use Ramsey\Uuid\Uuid;
 use Throwable;
+use UnexpectedValueException;
 
 use function app;
 use function config;
+use function is_array;
+use function is_string;
 use function json_decode;
 use function json_encode;
 use function now;
@@ -110,14 +114,9 @@ final class HttpIngest implements IngestContract
             // that encode happened inside Guzzle, inside the catch-all in
             // transmitBatch(), so it was always contained and logged.
             try {
-                /** @var array<int, array<mixed>> $records */
-                $records = json_decode(
-                    json_encode($records, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE),
-                    true,
-                    flags: JSON_THROW_ON_ERROR
-                );
-            } catch (Throwable $e) {
-                Log::error('Laraowl Ingest Error: failed to prepare records for queueing: '.$e->getMessage());
+                $records = $this->prepare($records);
+            } catch (Throwable) {
+                Log::error('Laraowl Ingest Error: failed to prepare records for queueing.');
 
                 return;
             }
@@ -193,7 +192,7 @@ final class HttpIngest implements IngestContract
             // removes that timing dependency entirely.
             app(Dispatcher::class)->dispatch($job);
         } catch (Throwable $e) {
-            Log::error('Laraowl Ingest Error: failed to queue records: '.$e->getMessage()."\n".$e->getTraceAsString());
+            Log::error('Laraowl Ingest Error: failed to queue records ('.$e::class.').');
         } finally {
             if ($cachedSampling === null) {
                 Compatibility::removeSamplingFromContext();
@@ -208,26 +207,83 @@ final class HttpIngest implements IngestContract
      * batch from the queue worker, and by the synchronous fallback in
      * {@see digest()}.
      */
-    public function transmitBatch(array $records): void
+    public function transmitBatch(array $records, ?string $batchId = null): void
     {
-        $client = new Client([
-            'base_uri' => $this->endpoint,
-            'timeout' => $this->timeout,
-        ]);
+        $this->deliver($records, $batchId);
+    }
 
+    /**
+     * Resolve lazy fields before checking nested structures and queueing.
+     *
+     * @param  array<int,array<mixed>>  $records
+     * @return array<int,array<mixed>>
+     */
+    private function prepare(array $records): array
+    {
+        $decoded = json_decode(
+            json_encode($records, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION),
+            true, flags: JSON_THROW_ON_ERROR
+        );
+        if (! is_array($decoded)) {
+            throw new UnexpectedValueException('Expected a records array.');
+        }
+        $privacy = new TelemetryPrivacy([
+            ...(array) config('laraowl.privacy.redact_fields', []),
+            ...(array) config('laraowl.privacy.redact_headers', []),
+        ]);
+        /** @var array<int,array<mixed>> $clean */
+        $clean = $privacy->clean($decoded);
+
+        $service = config('laraowl.environment.service_name');
+        $environment = config('laraowl.environment.name');
+        foreach ($clean as &$record) {
+            if (is_string($service) && $service !== '') {
+                $record['service_name'] ??= $service;
+            }
+            if (is_string($environment) && $environment !== '') {
+                $record['environment'] ??= $environment;
+            }
+        }
+        unset($record);
+
+        return $clean;
+    }
+
+    /**
+     * @internal Returns the HTTP status, zero on connection failure, or -1 for a local error.
+     *
+     * @param  array<int,array<mixed>>  $records
+     */
+    public function deliver(array $records, ?string $batchId): int
+    {
         try {
-            $client->post('/api/records', [
+            $client = new Client([
+                'base_uri' => $this->endpoint,
+                'timeout' => $this->timeout,
+                'allow_redirects' => false,
+                'http_errors' => false,
+            ]);
+            $response = $client->post('/api/records', [
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->token,
+                    'X-Laraowl-Batch-Id' => $batchId ?? Uuid::uuid4()->toString(),
                     'Accept' => 'application/json',
                 ],
                 'json' => [
-                    'app_url' => $this->app_url,
-                    'records' => $records,
+                    'app_url' => $this->app_url === null ? null : (new TelemetryPrivacy)->clean(['url' => $this->app_url])['url'],
+                    'records' => $this->prepare($records),
                 ],
             ]);
-        } catch (GuzzleException|Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Laraowl Ingest Error: '.$e->getMessage()."\n".$e->getTraceAsString());
+            $status = $response->getStatusCode();
+        } catch (ConnectException) {
+            $status = 0;
+        } catch (Throwable) {
+            $status = -1;
         }
+        if ($status < 200 || $status >= 300) {
+            Log::error('Laraowl ingestion failed (status '.$status.').');
+        }
+
+        return $status;
     }
 }

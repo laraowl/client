@@ -2,21 +2,35 @@
 
 namespace Laraowl\Client\Tests\Unit;
 
+use GuzzleHttp\Promise\FulfilledPromise;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Utils;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Facade;
 use Laraowl\Client\Compatibility;
+use Laraowl\Client\Core;
 use Laraowl\Client\HttpIngest;
 use Laraowl\Client\Jobs\TransmitRecords;
 use Laraowl\Client\LazyValue;
 use Laraowl\Client\RecordsBuffer;
 use PHPUnit\Framework\TestCase;
+use Ramsey\Uuid\Uuid;
+use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
 
+use function array_shift;
+use function array_slice;
+use function array_unique;
+use function config;
+use function implode;
+use function method_exists;
 use function putenv;
 use function serialize;
+use function unserialize;
 
 /**
  * Exercises HttpIngest::digest() without booting a full Laravel application.
@@ -242,7 +256,120 @@ final class HttpIngestQueueTest extends TestCase
 
         $this->assertCount(1, $this->loggedErrors);
         $this->assertStringContainsString('failed to queue records', $this->loggedErrors[0]);
-        $this->assertStringContainsString('Queue connection [nope] is not configured.', $this->loggedErrors[0]);
+        $this->assertStringNotContainsString('Queue connection [nope]', $this->loggedErrors[0]);
+        $this->assertStringContainsString('RuntimeException', $this->loggedErrors[0]);
+    }
+
+    public function test_delivery_identity_survives_queue_serialization_and_is_unique_per_dispatch(): void
+    {
+        $record = ['t' => 'log', 'message' => 'same'];
+        $job = new TransmitRecords([$record]);
+        $property = new ReflectionProperty(TransmitRecords::class, 'batchId');
+        $first = $property->getValue($job);
+
+        $this->assertTrue(Uuid::isValid($first));
+        $this->assertSame($first, $property->getValue(unserialize(serialize($job))));
+        $this->assertNotSame($first, $property->getValue(new TransmitRecords([$record])));
+    }
+
+    public function test_http_transport_preserves_explicit_batch_ids_and_assigns_new_ones_for_independent_sends(): void
+    {
+        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
+            $this->markTestSkipped('Global HTTP handler injection requires Guzzle 8.');
+        }
+
+        $ids = [];
+        $handler = static function ($request) use (&$ids) {
+            $ids[] = $request->getHeaderLine('X-Laraowl-Batch-Id');
+
+            return new FulfilledPromise(new Response(200));
+        };
+        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        try {
+            $ingest = $this->makeIngest();
+            $record = ['t' => 'log', 'message' => 'same'];
+            $batchId = Uuid::uuid4()->toString();
+            $ingest->transmitBatch([$record], $batchId);
+            $ingest->transmitBatch([$record], $batchId);
+            $ingest->writeNow($record);
+            $ingest->writeNow($record);
+            $this->assertCount(4, $ids);
+            $this->assertSame([$batchId, $batchId], array_slice($ids, 0, 2));
+            $this->assertTrue(Uuid::isValid($ids[2]));
+            $this->assertTrue(Uuid::isValid($ids[3]));
+            $this->assertNotSame($ids[2], $ids[3]);
+        } finally {
+            Utils::setDefaultHandlerFactory(null);
+        }
+    }
+
+    public function test_secrets_are_removed_before_queueing_and_synchronous_transmission(): void
+    {
+        config(['laraowl.queue.connection' => 'database', 'laraowl.privacy.redact_fields' => ['internal_note']]);
+        $ingest = $this->makeIngest();
+        $record = ['t' => 'request', 'headers' => '{"X-API-Key":["PRIVATE_SENTINEL"]}',
+            'url' => 'https://user:PRIVATE_SENTINEL@fixture.invalid/path?access_token=PRIVATE_SENTINEL&page=2',
+            'payload' => '{"internal_note":"PRIVATE_SENTINEL","amount":42}',
+            'context' => ['accessToken' => 'PRIVATE_SENTINEL'],
+        ];
+        $ingest->write($record);
+        $ingest->digest();
+        $job = serialize($this->dispatchedJobs[0]);
+        $this->assertStringNotContainsString('PRIVATE_SENTINEL', $job);
+        $this->assertStringContainsString('amount', $job);
+        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
+            return;
+        }
+        $body = '';
+        $handler = static function ($request) use (&$body) {
+            $body = (string) $request->getBody();
+
+            return new FulfilledPromise(new Response(200));
+        };
+        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        try {
+            $ingest->writeNow($record);
+            $this->assertStringNotContainsString('PRIVATE_SENTINEL', $body);
+            $this->assertStringContainsString('page=2', $body);
+        } finally {
+            Utils::setDefaultHandlerFactory(null);
+        }
+    }
+
+    public function test_worker_retries_transient_responses_with_the_same_id_and_fails_permanent_errors(): void
+    {
+        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
+            $this->markTestSkipped('Requires Guzzle 8.');
+        }
+        config(['laraowl.queue.retry' => true]);
+        $core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
+        $core->ingest = $this->makeIngest();
+        $ids = [];
+        $statuses = [503, 429, 200, 422, 503];
+        $handler = static function ($request) use (&$ids, &$statuses) {
+            $ids[] = $request->getHeaderLine('X-Laraowl-Batch-Id');
+
+            return new FulfilledPromise(new Response(array_shift($statuses), [], 'PRIVATE_SENTINEL'));
+        };
+        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        try {
+            $serialized = serialize(new TransmitRecords([['t' => 'log']]));
+            foreach ([[1, 5, false], [2, 30, false], [3, null, false], [1, null, true], [3, null, true]] as [$attempt,$delay,$fail]) {
+                $job = unserialize($serialized);
+                $driver = $this->createMock(Job::class);
+                $driver->method('attempts')->willReturn($attempt);
+                $driver->expects($delay === null ? $this->never() : $this->once())->method('release')->with($delay);
+                $driver->expects($fail ? $this->once() : $this->never())->method('fail');
+                $job->setJob($driver);
+                $job->handle($core);
+                $this->assertFalse($core->paused());
+            }
+            $this->assertCount(5, $ids);
+            $this->assertCount(1, array_unique($ids));
+            $this->assertStringNotContainsString('PRIVATE_SENTINEL', implode(' ', $this->loggedErrors));
+        } finally {
+            Utils::setDefaultHandlerFactory(null);
+        }
     }
 
     private function bindDispatcher(callable $onDispatch): void

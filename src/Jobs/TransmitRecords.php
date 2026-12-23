@@ -8,8 +8,14 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Laraowl\Client\Core;
+use Laraowl\Client\HttpIngest;
 use Laraowl\Client\State\CommandState;
 use Laraowl\Client\State\RequestState;
+use Ramsey\Uuid\Uuid;
+use RuntimeException;
+
+use function config;
+use function in_array;
 
 /**
  * Sends an already-bufferred batch of records to the Laraowl server from a
@@ -22,13 +28,18 @@ final class TransmitRecords implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    // Old jobs can be deserialized without this property.
+    private ?string $batchId = null;
+
     /**
      * @param  array<int, array<mixed>>  $records
      */
     public function __construct(
         private array $records,
     ) {
-        //
+        $this->batchId = Uuid::uuid4()->toString();
     }
 
     /**
@@ -44,6 +55,28 @@ final class TransmitRecords implements ShouldQueue
         // -- one failed POST would then queue a job forever. HttpIngest
         // already marks the payload unsampled; this closes the same door
         // from the worker side.
-        $core->ignore(fn () => $core->ingest->transmitBatch($this->records));
+        $core->ignore(function () use ($core): void {
+            if ($core->ingest instanceof HttpIngest) {
+                $status = $core->ingest->deliver($this->records, $this->batchId);
+                if ($status >= 200 && $status < 300) {
+                    return;
+                }
+
+                // Only opt in after upgrading the server to honor stable batch IDs.
+                if ($this->job !== null && $this->batchId !== null && config('laraowl.queue.retry', false)) {
+                    $attempt = $this->attempts();
+                    $retryable = in_array($status, [0, 408, 429], true) || $status >= 500;
+                    if ($retryable && $attempt < $this->tries) {
+                        $this->release($attempt <= 1 ? 5 : 30);
+                    } else {
+                        $this->fail(new RuntimeException('Laraowl delivery failed (status '.$status.').'));
+                    }
+                }
+
+                return;
+            }
+
+            $core->ingest->transmitBatch($this->records);
+        });
     }
 }

@@ -45,7 +45,7 @@ class InstallCommand extends Command
         }
 
         $url = $this->ask('Laraowl Server URL', 'https://laraowl.laraowl.com');
-        $token = $this->ask('Project Token');
+        $token = $this->secret('Project Token');
 
         if (! is_string($url) || ! is_string($token) || $token === '') {
             throw new InvalidArgumentException('A server URL and project token are required.');
