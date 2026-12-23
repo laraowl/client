@@ -8,6 +8,7 @@ return [
     'monitor_queues' => array_values(array_filter(array_map('trim', explode(',', (string) env('LARAOWL_MONITOR_QUEUES', ''))), 'strlen')),
 
     // Application Token and Server URL
+    'flow_spool' => env('LARAOWL_FLOW_SPOOL'),
     'token' => env('LARAOWL_TOKEN'),
     'server_url' => env('LARAOWL_SERVER_URL', 'https://laraowl.test'),
 

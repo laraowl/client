@@ -17,6 +17,7 @@ use Illuminate\Cache\Events\WritingKey;
 use Illuminate\Cache\Events\WritingManyKeys;
 use Illuminate\Console\Events\ArtisanStarting;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernelContract;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -68,6 +69,16 @@ use Laraowl\Client\Hooks\RouteMatchedListener;
 use Laraowl\Client\Hooks\RouteMiddleware;
 use Laraowl\Client\Hooks\TerminatingListener;
 use Laraowl\Client\Http\Middleware\Sample;
+use Laraowl\Client\Records\CacheEvent;
+use Laraowl\Client\Records\Command;
+use Laraowl\Client\Records\Exception;
+use Laraowl\Client\Records\JobAttempt;
+use Laraowl\Client\Records\Mail;
+use Laraowl\Client\Records\Notification;
+use Laraowl\Client\Records\OutgoingRequest;
+use Laraowl\Client\Records\Query;
+use Laraowl\Client\Records\QueuedJob;
+use Laraowl\Client\Records\Request;
 use Laraowl\Client\Sensors\SecurityAuditSensor;
 use Laraowl\Client\State\CommandState;
 use Laraowl\Client\State\RequestState;
@@ -82,7 +93,10 @@ use function array_filter;
 use function array_keys;
 use function array_values;
 use function class_exists;
+use function config;
 use function defined;
+use function is_array;
+use function is_string;
 use function microtime;
 
 /**
@@ -299,6 +313,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
     {
         $this->commands([
             Console\InstallCommand::class,
+            Console\FlushFlows::class,
         ]);
     }
 
@@ -309,7 +324,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         }
 
         $this->app->booted(function () {
-            $schedule = $this->app->make(\Illuminate\Console\Scheduling\Schedule::class);
+            $schedule = $this->app->make(Schedule::class);
             $queues = config('laraowl.monitor_queues', []);
             if ($this->core->enabled() && is_array($queues) && $queues !== []) {
                 $schedule->call(new Sensors\QueueDepthSensor($this->core, $queues))->name('laraowl:queue-depth')->everyMinute();
@@ -332,37 +347,37 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         //
 
         /**
-         * @see \Laraowl\Client\Records\Query
+         * @see Query
          */
         $events->listen(QueryExecuted::class, (new QueryExecutedListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\Records\Exception
+         * @see Exception
          */
         $this->callAfterResolving(ExceptionHandler::class, (new ExceptionHandlerResolvedHandler($core))(...));
 
         /**
-         * @see \Laraowl\Client\Records\QueuedJob
+         * @see QueuedJob
          */
         $events->listen([JobQueueing::class, JobQueued::class], (new QueuedJobListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\Records\Notification
+         * @see Notification
          */
         $events->listen([NotificationSending::class, NotificationSent::class], (new NotificationListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\Records\Mail
+         * @see Mail
          */
         $events->listen([MessageSending::class, MessageSent::class], (new MailListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\Records\OutgoingRequest
+         * @see OutgoingRequest
          */
         $this->callAfterResolving(Http::class, (new HttpClientFactoryResolvedHandler($core))(...));
 
         /**
-         * @see \Laraowl\Client\Records\CacheEvent
+         * @see CacheEvent
          */
         $events->listen([
             RetrievingKey::class,
@@ -406,7 +421,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         /** @var Core<RequestState|CommandState> $core */
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::Terminating
+         * @see ExecutionStage::Terminating
          */
         $events->listen(Terminating::class, (new TerminatingListener($core))(...));
     }
@@ -419,43 +434,43 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         // TODO resolve the kernel inline rather than in the listener.
 
         /**
-         * @see \Laraowl\Client\State\RequestState::$user
+         * @see RequestState::$user
          *
          * TODO handle this on the queue
          */
         $events->listen(Logout::class, (new LogoutListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::BeforeMiddleware
+         * @see ExecutionStage::BeforeMiddleware
          */
         $this->app->booted((new RequestBootedHandler($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::Action
-         * @see \Laraowl\Client\ExecutionStage::Terminating
+         * @see ExecutionStage::Action
+         * @see ExecutionStage::Terminating
          */
         $events->listen(RouteMatched::class, (new RouteMatchedListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::Render
+         * @see ExecutionStage::Render
          */
         $events->listen(PreparingResponse::class, (new PreparingResponseListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::AfterMiddleware
+         * @see ExecutionStage::AfterMiddleware
          */
         $events->listen(ResponsePrepared::class, (new ResponsePreparedListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::Sending
+         * @see ExecutionStage::Sending
          */
         $events->listen(RequestHandled::class, (new RequestHandledListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::End
-         * @see \Laraowl\Client\Records\Request
-         * @see \Laraowl\Client\ExecutionStage::Terminating
-         * @see \Laraowl\Client\Core::finishExecution()
+         * @see ExecutionStage::End
+         * @see Request
+         * @see ExecutionStage::Terminating
+         * @see Core::finishExecution()
          */
         $this->callAfterResolving(HttpKernelContract::class, (new HttpKernelResolvedHandler($core))(...));
 
@@ -471,34 +486,34 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         $kernel = $this->app->make(ConsoleKernelContract::class);
 
         /**
-         * @see \Laraowl\Client\State\CommandState::$artisan
+         * @see CommandState::$artisan
          */
         $events->listen(ArtisanStarting::class, (new ArtisanStartingListener($core))(...));
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::Action
+         * @see ExecutionStage::Action
          */
         $this->app->booted((new CommandBootedHandler($core))(...));
 
         /**
-         * @see \Laraowl\Client\State\CommandState::$name
+         * @see CommandState::$name
          *
          * Commands...
-         * @see \Laraowl\Client\ExecutionStage::Terminating
-         * @see \Laraowl\Client\ExecutionStage::End
-         * @see \Laraowl\Client\Records\Command
-         * @see \Laraowl\Client\Core::finishExecution()
+         * @see ExecutionStage::Terminating
+         * @see ExecutionStage::End
+         * @see Command
+         * @see Core::finishExecution()
          *
          * Jobs...
-         * @see \Laraowl\Client\State\CommandState::$source
-         * @see \Laraowl\Client\State\CommandState::flush()
-         * @see \Laraowl\Client\State\CommandState::$timestamp
-         * @see \Laraowl\Client\State\CommandState::$id
-         * @see \Laraowl\Client\Records\JobAttempt
-         * @see \Laraowl\Client\Records\Exception
+         * @see CommandState::$source
+         * @see CommandState::flush()
+         * @see CommandState::$timestamp
+         * @see CommandState::$id
+         * @see JobAttempt
+         * @see Exception
          *
          * Scheduled tasks...
-         * @see \Laraowl\Client\Core::finishExecution()
+         * @see Core::finishExecution()
          */
         $events->listen(CommandStarting::class, (new CommandStartingListener($events, $core, $kernel))(...));
     }
