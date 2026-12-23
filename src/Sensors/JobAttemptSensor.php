@@ -64,6 +64,10 @@ final class JobAttemptSensor
             'server' => $this->commandState->server,
             '_group' => hash('xxh128', $name),
             'trace_id' => $this->commandState->trace,
+            'span' => $this->commandState->localSpan,
+            'parent_span' => $this->commandState->parentSpan,
+            'retry_of_span' => $this->commandState->retryOfSpan,
+            'retry_of_attempt' => $this->commandState->attempts > 1 ? $this->commandState->attempts - 1 : null,
             'user' => $this->commandState->user->id(),
             // --- //
             'job_id' => $event->job->payload()['laraowl']['job_id'] ?? $event->job->uuid(),

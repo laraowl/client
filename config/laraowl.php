@@ -13,6 +13,8 @@ return [
 
     // Metadata about the environment
     'environment' => [
+        'service_name' => env('LARAOWL_SERVICE_NAME'),
+        'name' => env('LARAOWL_ENVIRONMENT'),
         'deploy_id' => env('LARAOWL_DEPLOY'),
         'server_name' => env('LARAOWL_SERVER_NAME', gethostname()),
     ],

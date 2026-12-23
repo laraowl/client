@@ -6,6 +6,7 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Laraowl\Client\Core;
 use Laraowl\Client\State\CommandState;
 use Laraowl\Client\State\RequestState;
+use Laraowl\Client\TraceParent;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Throwable;
@@ -37,11 +38,14 @@ final class GuzzleMiddleware
         }
 
         return function (RequestInterface $request, array $options) use ($handler): PromiseInterface {
+            if ($this->laraowl->paused()) {
+                return $handler($request, $options);
+            }
             try {
                 if (! $request->hasHeader('traceparent')
                     && in_array($request->getUri()->getHost(), $this->laraowl->config['trace_hosts'] ?? [], true)) {
                     $trace = $this->laraowl->executionState->trace;
-                    $header = \Laraowl\Client\TraceParent::make(is_string($trace) ? $trace : $trace->jsonSerialize(), $this->laraowl->sampling());
+                    $header = TraceParent::make(is_string($trace) ? $trace : $trace->jsonSerialize(), $this->laraowl->sampling());
                     if ($header !== null) {
                         $request = $request->withHeader('traceparent', $header);
                     }

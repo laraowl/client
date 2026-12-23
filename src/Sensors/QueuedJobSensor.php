@@ -12,6 +12,7 @@ use Laraowl\Client\Jobs\TransmitRecords;
 use Laraowl\Client\Records\QueuedJob;
 use Laraowl\Client\State\CommandState;
 use Laraowl\Client\State\RequestState;
+use Laraowl\Client\TraceParent;
 use Laraowl\Client\Types\Str;
 use ReflectionClass;
 
@@ -70,6 +71,9 @@ final class QueuedJobSensor
             default => $event->job::class,
         };
 
+        $context = $event->payload()['laraowl']['traceparent'] ?? null;
+        $producer = is_string($context) ? (TraceParent::parse($context)[1] ?? null) : null;
+
         return [
             $record = new QueuedJob(
                 jobId: $event->payload()['laraowl']['job_id'] ?? $event->payload()['uuid'],
@@ -78,7 +82,7 @@ final class QueuedJobSensor
                 queue: $this->normalizeQueue($event->connectionName, $this->resolveQueue($event)),
                 duration: Compatibility::$queuedJobDurationCapturable ? (int) round(($now - $this->startTime) * 1_000_000) : 0,
             ),
-            function () use ($now, $record) {
+            function () use ($now, $record, $producer) {
                 $this->executionState->jobsQueued++;
 
                 return [
@@ -89,6 +93,8 @@ final class QueuedJobSensor
                     'server' => $this->executionState->server,
                     '_group' => hash('xxh128', $record->name),
                     'trace_id' => $this->executionState->trace,
+                    'span' => $producer,
+                    'parent_span' => $this->executionState->localSpan,
                     'execution_source' => $this->executionState->source,
                     'execution_id' => $this->executionState->id(),
                     'execution_preview' => $this->executionState->executionPreview(),

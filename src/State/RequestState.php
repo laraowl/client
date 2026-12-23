@@ -9,8 +9,10 @@ use Laraowl\Client\LazyValue;
 use Laraowl\Client\Types\Str;
 use Laraowl\Client\UserProvider;
 
+use function bin2hex;
 use function call_user_func;
 use function memory_get_peak_usage;
+use function random_bytes;
 
 /**
  * @internal
@@ -20,6 +22,8 @@ final class RequestState
     public ?string $parentSpan = null;
 
     public ?string $workerId = null;
+
+    public string $localSpan;
 
     public int $v = 1;
 
@@ -73,6 +77,7 @@ final class RequestState
         public string $executionPreview = '',
         public string $exceptionPreview = '',
     ) {
+        $this->localSpan = bin2hex(random_bytes(8));
         $this->deploy = Str::tinyText($this->deploy);
         $this->server = Str::tinyText($this->server);
     }
@@ -109,6 +114,7 @@ final class RequestState
 
     public function flush(): void
     {
+        $this->localSpan = bin2hex(random_bytes(8));
         $this->parentSpan = null;
         $this->peakMemoryResolver = null;
         $this->routeAction = null;

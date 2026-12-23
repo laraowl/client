@@ -5,13 +5,17 @@ namespace Laraowl\Client\Sensors;
 use Laraowl\Client\Records\OutgoingRequest;
 use Laraowl\Client\State\CommandState;
 use Laraowl\Client\State\RequestState;
+use Laraowl\Client\TraceParent;
 use Laraowl\Client\Types\Str;
 use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 
+use function bin2hex;
 use function hash;
 use function is_numeric;
+use function is_string;
+use function random_bytes;
 use function round;
 
 /**
@@ -33,7 +37,10 @@ final class OutgoingRequestSensor
         $duration = (int) round(($endMicrotime - $startMicrotime) * 1_000_000);
         $uri = $request->getUri()->withUserInfo('', null);
 
-        $span = \Laraowl\Client\TraceParent::parse($request->getHeaderLine('traceparent'))[1] ?? null;
+        $header = TraceParent::parse($request->getHeaderLine('traceparent'));
+        $trace = $this->executionState->trace;
+        $trace = is_string($trace) ? $trace : $trace->jsonSerialize();
+        $span = $header !== null && $header[0] === $trace ? $header[1] : bin2hex(random_bytes(8));
 
         return [
             $record = new OutgoingRequest(
@@ -55,6 +62,7 @@ final class OutgoingRequestSensor
                     'server' => $this->executionState->server,
                     '_group' => hash('xxh128', $uri->getHost()),
                     'span' => $span,
+                    'parent_span' => $this->executionState->localSpan,
                     'trace_id' => $this->executionState->trace,
                     'execution_source' => $this->executionState->source,
                     'execution_id' => $this->executionState->id(),

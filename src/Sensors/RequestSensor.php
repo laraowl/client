@@ -117,6 +117,7 @@ final class RequestSensor
                     'worker_id' => $this->requestState->workerId,
                     'memory_bytes' => memory_get_usage(),
                     'execution_id' => $this->requestState->id(),
+                    'span' => $this->requestState->localSpan,
                     'parent_span' => $this->requestState->parentSpan,
                     'trace_id' => $this->requestState->trace,
                     'user' => $this->requestState->user->id(),

@@ -62,6 +62,7 @@ final class CommandSensor
                     'deploy' => $this->commandState->deploy,
                     'server' => $this->commandState->server,
                     '_group' => hash('xxh128', $record->name),
+                    'span' => $this->commandState->localSpan,
                     'trace_id' => $this->commandState->trace,
                     // --- //
                     'class' => $record->class,

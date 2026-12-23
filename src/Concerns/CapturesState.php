@@ -30,6 +30,7 @@ use Laraowl\Client\Hooks\GlobalMiddleware;
 use Laraowl\Client\Hooks\RouteMiddleware;
 use Laraowl\Client\State\CommandState;
 use Laraowl\Client\State\RequestState;
+use Laraowl\Client\TraceParent;
 use Laraowl\Client\Types\Str;
 use Monolog\LogRecord;
 use Psr\Http\Message\RequestInterface;
@@ -46,7 +47,9 @@ use function array_unshift;
 use function bin2hex;
 use function debug_backtrace;
 use function env;
+use function hash;
 use function in_array;
+use function is_string;
 use function memory_reset_peak_usage;
 use function preg_match;
 use function preg_split;
@@ -593,13 +596,13 @@ trait CapturesState
         $middleware = $route->middleware();
 
         /**
-         * @see \Laraowl\Client\ExecutionStage::Action
+         * @see ExecutionStage::Action
          */
         $middleware[] = RouteMiddleware::class;
 
         if (! Compatibility::$terminatingEventExists) {
             /**
-             * @see \Laraowl\Client\ExecutionStage::Terminating
+             * @see ExecutionStage::Terminating
              */
             array_unshift($middleware, GlobalMiddleware::class);
         }
@@ -632,6 +635,8 @@ trait CapturesState
     public function prepareForNextJob(): void
     {
         $this->flush();
+        Compatibility::addTraceIdToContext('');
+        Compatibility::addUserIdToContext('');
         $this->resume();
         memory_reset_peak_usage();
     }
@@ -653,6 +658,14 @@ trait CapturesState
         $this->executionState->timestamp = $this->clock->microtime();
         $this->executionState->setId($this->uuid->make());
         $this->executionState->executionPreview = Str::tinyText($job->resolveName());
+        $header = $job->payload()['laraowl']['traceparent'] ?? null;
+        $parent = is_string($header) ? TraceParent::parse($header) : null;
+        $this->executionState->localSpan = bin2hex(random_bytes(8));
+        $this->executionState->parentSpan = $parent[1] ?? null;
+        $legacy = Compatibility::getTraceIdFromContext();
+        $trace = $parent[0] ?? (is_string($legacy) && $legacy !== '' ? $legacy : $this->uuid->make());
+        $this->executionState->trace = $trace;
+        Compatibility::addTraceIdToContext($trace);
 
         // Beanstalkd throws an exception when attempting to retrieve the job
         // after it has been processed. Previously, we were retrieving the attempts
@@ -660,7 +673,14 @@ trait CapturesState
         // events, however the job has already been removed from beanstalkd
         // when these events fire. Instead, we will capture it much earlier in
         // the lifecycle to ensure we can always retrieve the value.
-        $this->executionState->attempts = $job->attempts();
+        $attempt = $this->executionState->attempts = $job->attempts();
+        $this->executionState->retryOfSpan = null;
+        // A producer span is unique per queued payload. This also works across workers.
+        if ($parent !== null && $attempt > 0) {
+            $spanFor = static fn (int $n): string => hash('xxh64', $parent[0].':'.$parent[1].':'.$n);
+            $this->executionState->localSpan = $spanFor($attempt);
+            $this->executionState->retryOfSpan = $attempt > 1 ? $spanFor($attempt - 1) : null;
+        }
     }
 
     /**

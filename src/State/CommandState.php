@@ -10,14 +10,22 @@ use Laraowl\Client\LazyValue;
 use Laraowl\Client\Types\Str;
 use Laraowl\Client\UserProvider;
 
+use function bin2hex;
 use function call_user_func;
 use function memory_get_peak_usage;
+use function random_bytes;
 
 /**
  * @internal
  */
 final class CommandState
 {
+    public string $localSpan;
+
+    public ?string $parentSpan = null;
+
+    public ?string $retryOfSpan = null;
+
     public int $v = 1;
 
     /**
@@ -69,6 +77,7 @@ final class CommandState
         public string $exceptionPreview = '',
         public int $attempts = 0,
     ) {
+        $this->localSpan = bin2hex(random_bytes(8));
         $this->deploy = Str::tinyText($this->deploy);
         $this->server = Str::tinyText($this->server);
     }
@@ -105,6 +114,10 @@ final class CommandState
 
     public function flush(): void
     {
+        $this->localSpan = bin2hex(random_bytes(8));
+        $this->parentSpan = null;
+        $this->retryOfSpan = null;
+        $this->attempts = 0;
         $this->exceptions = 0;
         $this->logs = 0;
         $this->queries = 0;
