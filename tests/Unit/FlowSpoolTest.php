@@ -11,6 +11,30 @@ use function unlink;
 
 final class FlowSpoolTest extends TestCase
 {
+    public function test_403_preserves_pending_flows_across_restarts_until_access_returns(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'owl-');
+        try {
+            $spool = new FlowSpool($file);
+            foreach (['a', 'b'] as $id) {
+                self::assertTrue($spool->append(['event_id' => $id, 'run_id' => 'r', 'environment' => 'test', 'service' => 'laravel', 'step' => 'paid', 'occurred_ms' => 1700000000000]));
+            }
+            $calls = 0;
+            for ($i = 0; $i < 10; $i++) {
+                $spool->drain(function () use (&$calls) {
+                    $calls++;
+
+                    return 403;
+                });
+            }
+            self::assertSame(10, $calls);
+            self::assertSame(0, $spool->stats()['quarantined']);
+            self::assertSame(2, (new FlowSpool($file))->drain(fn () => 201));
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function test_spool_survives_restart_counts_loss_and_never_persists_unknown_fields(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'owl-');

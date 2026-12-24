@@ -81,7 +81,7 @@ final class HttpIngest implements IngestContract
     {
         $records = $this->buffer->pullRaw();
 
-        if (empty($records)) {
+        if (empty($records) || DeliveryPause::active($this->endpoint, $this->token)) {
             return;
         }
 
@@ -257,6 +257,9 @@ final class HttpIngest implements IngestContract
     public function deliver(array $records, ?string $batchId): int
     {
         try {
+            if (DeliveryPause::active($this->endpoint, $this->token)) {
+                return 403;
+            }
             $client = new Client([
                 'base_uri' => $this->endpoint,
                 'timeout' => $this->timeout,
@@ -275,6 +278,11 @@ final class HttpIngest implements IngestContract
                 ],
             ]);
             $status = $response->getStatusCode();
+            if ($status === 403) {
+                DeliveryPause::start($this->endpoint, $this->token, $response->getHeaderLine('Retry-After'));
+
+                return $status;
+            }
         } catch (ConnectException) {
             $status = 0;
         } catch (Throwable) {

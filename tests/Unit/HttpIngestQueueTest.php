@@ -372,6 +372,43 @@ final class HttpIngestQueueTest extends TestCase
         }
     }
 
+    public function test_403_pauses_only_that_project_without_dispatching_or_failing_jobs(): void
+    {
+        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
+            $this->markTestSkipped('Requires Guzzle 8.');
+        }
+        config(['laraowl.queue.retry' => true, 'laraowl.queue.connection' => 'database']);
+        $this->bindDispatcher(fn () => $this->fail('Should not dispatch during pause'));
+        $core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
+        $token = Uuid::uuid4()->toString();
+        $make = fn () => new HttpIngest('https://test.invalid', $token, 1, new RecordsBuffer(10));
+        $core->ingest = $make();
+        $count = 0;
+        $handler = static function () use (&$count) {
+            return new FulfilledPromise(new Response(++$count === 1 ? 403 : 200, ['Retry-After' => '300']));
+        };
+        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        try {
+            $job = new TransmitRecords([['t' => 'log']]);
+            $driver = $this->createMock(Job::class);
+            $driver->expects($this->never())->method('release');
+            $driver->expects($this->never())->method('fail');
+            $job->setJob($driver);
+            $job->handle($core);
+            $job->handle($core);
+            $ingest = $make();
+            $ingest->write(['t' => 'log']);
+            $ingest->digest();
+            self::assertSame(403, $ingest->deliver([], null));
+            self::assertSame(1, $count);
+            self::assertSame(200, $this->makeIngest()->deliver([], null));
+            self::assertSame(2, $count);
+            self::assertFalse($core->paused());
+        } finally {
+            Utils::setDefaultHandlerFactory(null);
+        }
+    }
+
     private function bindDispatcher(callable $onDispatch): void
     {
         // Only dispatch() is ever exercised by digest(); a stub leaves every

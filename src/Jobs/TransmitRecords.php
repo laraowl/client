@@ -58,7 +58,7 @@ final class TransmitRecords implements ShouldQueue
         $core->ignore(function () use ($core): void {
             if ($core->ingest instanceof HttpIngest) {
                 $status = $core->ingest->deliver($this->records, $this->batchId);
-                if ($status >= 200 && $status < 300) {
+                if ($status === 403 || ($status >= 200 && $status < 300)) {
                     return;
                 }
 

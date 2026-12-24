@@ -122,6 +122,12 @@ final class FlowSpool
 
                 continue;
             }
+            if ($status === 403) {
+                // Keep the original identity and retry budget until the project can receive telemetry.
+                $this->db->prepare('UPDATE pending SET available=?,lease=NULL WHERE id=? AND lease=?')
+                    ->execute([$now, $row['id'], $lease]);
+                break;
+            }
             $n = $row['attempts'] + 1;
             $retry = $n < 8 && ($status >= 500 || in_array($status, [0, 408, 429], true));
             $this->db->prepare('UPDATE pending SET available=?,lease=NULL,attempts=? WHERE id=? AND lease=?')

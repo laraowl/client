@@ -5,6 +5,7 @@ namespace Laraowl\Client\Console;
 use GuzzleHttp\Client;
 use Illuminate\Console\Command;
 use Laraowl\Client\Core;
+use Laraowl\Client\DeliveryPause;
 use Laraowl\Client\FlowSpool;
 use Laraowl\Client\State\CommandState;
 use Throwable;
@@ -32,13 +33,30 @@ final class FlushFlows extends Command
             return self::FAILURE;
         }
         try {
+            if (DeliveryPause::active($endpoint, $token)) {
+                $this->line('Delivery paused. Pending flows retained.');
+
+                return self::SUCCESS;
+            }
             $spool = new FlowSpool($file);
             if ($this->option('retry-quarantined')) {
                 $spool->retryQuarantined();
             }
             $http = new Client(['base_uri' => $endpoint, 'timeout' => 3, 'http_errors' => false, 'allow_redirects' => false,
                 'headers' => ['Authorization' => 'Bearer '.$token, 'Content-Type' => 'application/json', 'Accept' => 'application/json']]);
-            $core->ignore(fn () => $spool->drain(fn (string $body): int => $http->post('/api/flows/events', ['body' => $body])->getStatusCode()));
+            $core->ignore(fn () => $spool->drain(function (string $body) use ($http, $endpoint, $token): int {
+                $result = $http->post('/api/flows/events', ['body' => $body]);
+                if ($result->getStatusCode() === 403) {
+                    DeliveryPause::start($endpoint, $token, $result->getHeaderLine('Retry-After'));
+                }
+
+                return $result->getStatusCode();
+            }));
+            if (DeliveryPause::active($endpoint, $token)) {
+                $this->line('Delivery paused. Pending flows retained.');
+
+                return self::SUCCESS;
+            }
             $stats = $spool->stats();
             $this->line(json_encode($stats, JSON_THROW_ON_ERROR));
 
