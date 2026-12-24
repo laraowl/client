@@ -65,7 +65,7 @@ final class TransmitRecords implements ShouldQueue
                 // Only opt in after upgrading the server to honor stable batch IDs.
                 if ($this->job !== null && $this->batchId !== null && config('laraowl.queue.retry', false)) {
                     $attempt = $this->attempts();
-                    $retryable = in_array($status, [0, 408, 429], true) || $status >= 500;
+                    $retryable = in_array($status, [0, 404, 408, 429], true) || $status >= 500;
                     if ($retryable && $attempt < $this->tries) {
                         $this->release($attempt <= 1 ? 5 : 30);
                     } else {

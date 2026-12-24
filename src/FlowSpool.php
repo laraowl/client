@@ -129,7 +129,7 @@ final class FlowSpool
                 break;
             }
             $n = $row['attempts'] + 1;
-            $retry = $n < 8 && ($status >= 500 || in_array($status, [0, 408, 429], true));
+            $retry = $n < 8 && ($status >= 500 || in_array($status, [0, 404, 408, 429], true));
             $this->db->prepare('UPDATE pending SET available=?,lease=NULL,attempts=? WHERE id=? AND lease=?')
                 ->execute([$retry ? $now + min(300, 5 * 2 ** $n) : null, $n, $row['id'], $lease]);
             $this->increment($retry ? 'retried' : 'rejected');

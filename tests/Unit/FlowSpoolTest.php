@@ -66,6 +66,16 @@ final class FlowSpoolTest extends TestCase
         }
     }
 
+    public function test_route_replacement_keeps_evidence_for_retry(): void
+    {
+        $spool = new FlowSpool(':memory:');
+        $spool->append(['run_id' => 'r', 'event_id' => 'e', 'environment' => 'test', 'service' => 'laravel', 'step' => 'paid', 'occurred_ms' => 1700000000000]);
+        $spool->drain(fn () => 404);
+        self::assertSame(1, $spool->stats()['pending']);
+        self::assertSame(0, $spool->stats()['quarantined']);
+        self::assertSame(1, $spool->stats()['retried']);
+    }
+
     public function test_transient_failures_delay_retries(): void
     {
         $spool = new FlowSpool(':memory:');

@@ -345,7 +345,7 @@ final class HttpIngestQueueTest extends TestCase
         $core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
         $core->ingest = $this->makeIngest();
         $ids = [];
-        $statuses = [503, 429, 200, 422, 503];
+        $statuses = [503, 429, 200, 422, 503, 404];
         $handler = static function ($request) use (&$ids, &$statuses) {
             $ids[] = $request->getHeaderLine('X-Laraowl-Batch-Id');
 
@@ -354,7 +354,7 @@ final class HttpIngestQueueTest extends TestCase
         Utils::setDefaultHandlerFactory(static fn () => $handler);
         try {
             $serialized = serialize(new TransmitRecords([['t' => 'log']]));
-            foreach ([[1, 5, false], [2, 30, false], [3, null, false], [1, null, true], [3, null, true]] as [$attempt,$delay,$fail]) {
+            foreach ([[1, 5, false], [2, 30, false], [3, null, false], [1, null, true], [3, null, true], [1, 5, false]] as [$attempt,$delay,$fail]) {
                 $job = unserialize($serialized);
                 $driver = $this->createMock(Job::class);
                 $driver->method('attempts')->willReturn($attempt);
@@ -364,7 +364,7 @@ final class HttpIngestQueueTest extends TestCase
                 $job->handle($core);
                 $this->assertFalse($core->paused());
             }
-            $this->assertCount(5, $ids);
+            $this->assertCount(6, $ids);
             $this->assertCount(1, array_unique($ids));
             $this->assertStringNotContainsString('PRIVATE_SENTINEL', implode(' ', $this->loggedErrors));
         } finally {
