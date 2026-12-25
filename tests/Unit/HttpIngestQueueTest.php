@@ -409,6 +409,36 @@ final class HttpIngestQueueTest extends TestCase
         }
     }
 
+    public function test_transport_is_reused_per_sender_but_credentials_and_batch_ids_are_not_shared(): void
+    {
+        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
+            $this->markTestSkipped('Requires Guzzle 8.');
+        }
+
+        $requests = [];
+        $clients = 0;
+        Utils::setDefaultHandlerFactory(static function () use (&$clients, &$requests) {
+            $id = ++$clients;
+
+            return static function ($request) use ($id, &$requests) {
+                $requests[] = [$id, $request->getHeaderLine('Authorization'), $request->getHeaderLine('X-Laraowl-Batch-Id')];
+
+                return new FulfilledPromise(new Response(200));
+            };
+        });
+
+        try {
+            $first = new HttpIngest('https://test.invalid', 'first', 1, new RecordsBuffer(10));
+            $second = new HttpIngest('https://test.invalid', 'second', 1, new RecordsBuffer(10));
+            self::assertSame(200, $first->deliver([], 'a'));
+            self::assertSame(200, $second->deliver([], 'b'));
+            self::assertSame(200, $first->deliver([], 'c'));
+            self::assertSame([[1, 'Bearer first', 'a'], [2, 'Bearer second', 'b'], [1, 'Bearer first', 'c']], $requests);
+        } finally {
+            Utils::setDefaultHandlerFactory(null);
+        }
+    }
+
     private function bindDispatcher(callable $onDispatch): void
     {
         // Only dispatch() is ever exercised by digest(); a stub leaves every

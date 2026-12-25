@@ -27,6 +27,9 @@ final class HttpIngest implements IngestContract
 {
     private bool $shouldDigestWhenBufferIsFull = true;
 
+    // Keep TLS connections local to this sender across batches in long-running workers.
+    private ?Client $client = null;
+
     public function __construct(
         private string $endpoint,
         private string $token,
@@ -260,7 +263,7 @@ final class HttpIngest implements IngestContract
             if (DeliveryPause::active($this->endpoint, $this->token)) {
                 return 403;
             }
-            $client = new Client([
+            $client = $this->client ??= new Client([
                 'base_uri' => $this->endpoint,
                 'timeout' => $this->timeout,
                 'allow_redirects' => false,
