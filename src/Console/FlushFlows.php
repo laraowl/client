@@ -12,6 +12,8 @@ use Throwable;
 
 use function config;
 use function is_file;
+use function is_finite;
+use function is_numeric;
 use function is_string;
 use function json_encode;
 use function max;
@@ -44,7 +46,9 @@ final class FlushFlows extends Command
             if ($this->option('retry-quarantined')) {
                 $spool->retryQuarantined();
             }
-            $http = new Client(['base_uri' => $endpoint, 'timeout' => max(3.0, min(30.0, (float) config('laraowl.ingest.timeout', 3))), 'http_errors' => false, 'allow_redirects' => false,
+            $value = config('laraowl.ingest.timeout', 3);
+            $timeout = is_numeric($value) && is_finite((float) $value) ? (float) $value : 3.0;
+            $http = new Client(['base_uri' => $endpoint, 'timeout' => max(3.0, min(30.0, $timeout)), 'http_errors' => false, 'allow_redirects' => false,
                 'headers' => ['Authorization' => 'Bearer '.$token, 'Content-Type' => 'application/json', 'Accept' => 'application/json']]);
             $core->ignore(fn () => $spool->drain(function (string $body) use ($http, $endpoint, $token): int {
                 $result = $http->post('/api/flows/events', ['body' => $body]);
