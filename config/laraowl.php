@@ -72,6 +72,8 @@ return [
     // the batches pile up unprocessed and telemetry stops with no error.
     'queue' => [
         'connection' => env('LARAOWL_QUEUE_CONNECTION'),
+        // Requires server-side batch deduplication. Queued sends honor Retry-After
+        // and retain the original batch ID for up to 20 attempts.
         'retry' => env('LARAOWL_QUEUE_RETRY', false),
         'queue' => env('LARAOWL_QUEUE'),
         'delay' => (int) env('LARAOWL_QUEUE_DELAY', 0),

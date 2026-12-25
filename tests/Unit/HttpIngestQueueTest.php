@@ -2,6 +2,8 @@
 
 namespace Laraowl\Client\Tests\Unit;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Utils;
@@ -26,10 +28,13 @@ use function array_shift;
 use function array_slice;
 use function array_unique;
 use function config;
+use function count;
+use function gmdate;
 use function implode;
 use function method_exists;
 use function putenv;
 use function serialize;
+use function time;
 use function unserialize;
 
 /**
@@ -345,16 +350,23 @@ final class HttpIngestQueueTest extends TestCase
         $core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
         $core->ingest = $this->makeIngest();
         $ids = [];
-        $statuses = [503, 429, 200, 422, 503, 404];
+        $statuses = [503, 429, 200, 422, 503, 404, 503, 503, 503, 429, 503];
         $handler = static function ($request) use (&$ids, &$statuses) {
             $ids[] = $request->getHeaderLine('X-Laraowl-Batch-Id');
 
-            return new FulfilledPromise(new Response(array_shift($statuses), [], 'PRIVATE_SENTINEL'));
+            $headers = match (count($ids)) {
+                7 => ['Retry-After' => '45'],
+                9 => ['Retry-After' => 'invalid'],
+                10 => ['Retry-After' => '9999999999999'],
+                default => [],
+            };
+
+            return new FulfilledPromise(new Response(array_shift($statuses), $headers, 'PRIVATE_SENTINEL'));
         };
         Utils::setDefaultHandlerFactory(static fn () => $handler);
         try {
             $serialized = serialize(new TransmitRecords([['t' => 'log']]));
-            foreach ([[1, 5, false], [2, 30, false], [3, null, false], [1, null, true], [3, null, true], [1, 5, false]] as [$attempt,$delay,$fail]) {
+            foreach ([[1, 5, false], [2, 30, false], [3, null, false], [1, null, true], [20, null, true], [1, 5, false], [3, 45, false], [4, 120, false], [5, 240, false], [1, 86400, false], [19, 300, false]] as [$attempt,$delay,$fail]) {
                 $job = unserialize($serialized);
                 $driver = $this->createMock(Job::class);
                 $driver->method('attempts')->willReturn($attempt);
@@ -364,12 +376,29 @@ final class HttpIngestQueueTest extends TestCase
                 $job->handle($core);
                 $this->assertFalse($core->paused());
             }
-            $this->assertCount(6, $ids);
+            $this->assertCount(11, $ids);
             $this->assertCount(1, array_unique($ids));
             $this->assertStringNotContainsString('PRIVATE_SENTINEL', implode(' ', $this->loggedErrors));
         } finally {
             Utils::setDefaultHandlerFactory(null);
         }
+    }
+
+    public function test_retry_after_accepts_http_dates_and_clears_on_success(): void
+    {
+        $sender = $this->makeIngest();
+        $mock = new MockHandler([
+            new Response(503, ['Retry-After' => gmdate(DATE_RFC7231, time() + 90)]),
+            new Response(200),
+        ]);
+        (new ReflectionProperty($sender, 'client'))->setValue($sender, new Client([
+            'handler' => $mock, 'base_uri' => 'https://example.invalid', 'http_errors' => false,
+        ]));
+        $this->assertSame(503, $sender->deliver([['t' => 'log']], null));
+        $this->assertGreaterThanOrEqual(88, $sender->retryAfter());
+        $this->assertLessThanOrEqual(90, $sender->retryAfter());
+        $this->assertSame(200, $sender->deliver([['t' => 'log']], null));
+        $this->assertNull($sender->retryAfter());
     }
 
     public function test_403_pauses_only_that_project_without_dispatching_or_failing_jobs(): void

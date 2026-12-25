@@ -2,6 +2,8 @@
 
 namespace Laraowl\Client;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Contracts\Bus\Dispatcher;
@@ -14,11 +16,16 @@ use UnexpectedValueException;
 
 use function app;
 use function config;
+use function ctype_digit;
 use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
+use function max;
+use function min;
 use function now;
+use function time;
+use function trim;
 
 /**
  * @internal
@@ -29,6 +36,27 @@ final class HttpIngest implements IngestContract
 
     // Keep TLS connections local to this sender across batches in long-running workers.
     private ?Client $client = null;
+
+    private ?int $retryAfter = null;
+
+    public function retryAfter(): ?int
+    {
+        return $this->retryAfter;
+    }
+
+    private static function delay(string $value): ?int
+    {
+        $value = trim($value);
+        if (ctype_digit($value)) {
+            return min(86400, (int) $value);
+        }
+        $date = DateTimeImmutable::createFromFormat(DATE_RFC7231, $value, new DateTimeZone('GMT'));
+        if (! $date || $date->format(DATE_RFC7231) !== $value) {
+            return null;
+        }
+
+        return max(0, min(86400, $date->getTimestamp() - time()));
+    }
 
     public function __construct(
         private string $endpoint,
@@ -259,6 +287,7 @@ final class HttpIngest implements IngestContract
      */
     public function deliver(array $records, ?string $batchId): int
     {
+        $this->retryAfter = null;
         try {
             if (DeliveryPause::active($this->endpoint, $this->token)) {
                 return 403;
@@ -281,6 +310,9 @@ final class HttpIngest implements IngestContract
                 ],
             ]);
             $status = $response->getStatusCode();
+            if ($status === 429 || $status >= 500) {
+                $this->retryAfter = self::delay($response->getHeaderLine('Retry-After'));
+            }
             if ($status === 403) {
                 DeliveryPause::start($this->endpoint, $this->token, $response->getHeaderLine('Retry-After'));
 

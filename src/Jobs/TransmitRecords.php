@@ -16,6 +16,7 @@ use RuntimeException;
 
 use function config;
 use function in_array;
+use function max;
 
 /**
  * Sends an already-bufferred batch of records to the Laraowl server from a
@@ -28,7 +29,7 @@ final class TransmitRecords implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 3;
+    public int $tries = 20;
 
     // Old jobs can be deserialized without this property.
     private ?string $batchId = null;
@@ -65,9 +66,12 @@ final class TransmitRecords implements ShouldQueue
                 // Only opt in after upgrading the server to honor stable batch IDs.
                 if ($this->job !== null && $this->batchId !== null && config('laraowl.queue.retry', false)) {
                     $attempt = $this->attempts();
-                    $retryable = in_array($status, [0, 404, 408, 429], true) || $status >= 500;
+                    $retryable = in_array($status, [-1, 0, 404, 408, 429], true) || $status >= 500;
                     if ($retryable && $attempt < $this->tries) {
-                        $this->release($attempt <= 1 ? 5 : 30);
+                        $backoff = match ($attempt) {
+                            1 => 5, 2 => 30, 3 => 60, 4 => 120, 5 => 240, default => 300,
+                        };
+                        $this->release(max(5, $core->ingest->retryAfter() ?? $backoff));
                     } else {
                         $this->fail(new RuntimeException('Laraowl delivery failed (status '.$status.').'));
                     }
