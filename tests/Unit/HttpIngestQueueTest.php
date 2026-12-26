@@ -204,7 +204,7 @@ final class HttpIngestQueueTest extends TestCase
 
         $records = new ReflectionProperty(TransmitRecords::class, 'records');
         $this->assertSame(
-            [['t' => 'request', 'user' => ['id' => 'user-1']]],
+            [['t' => 'request', 'user' => ['id' => 'user-1'], 'diagnostics_version' => 1, 'service_name' => 'laravel', 'environment' => 'production']],
             $records->getValue($job),
         );
 
@@ -310,7 +310,7 @@ final class HttpIngestQueueTest extends TestCase
 
     public function test_secrets_are_removed_before_queueing_and_synchronous_transmission(): void
     {
-        config(['laraowl.queue.connection' => 'database', 'laraowl.privacy.redact_fields' => ['internal_note']]);
+        config(['laraowl.queue.connection' => 'database', 'laraowl.privacy.redact_fields' => ['internal_note'], 'laraowl.privacy.capture_payload' => true, 'laraowl.privacy.payload_fields' => ['amount'], 'laraowl.privacy.capture_query_string' => true]);
         $ingest = $this->makeIngest();
         $record = ['t' => 'request', 'headers' => '{"X-API-Key":["PRIVATE_SENTINEL"]}',
             'url' => 'https://user:PRIVATE_SENTINEL@fixture.invalid/path?access_token=PRIVATE_SENTINEL&page=2',

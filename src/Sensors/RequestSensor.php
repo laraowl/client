@@ -20,6 +20,7 @@ use Throwable;
 use function array_map;
 use function array_sum;
 use function assert;
+use function explode;
 use function hash;
 use function implode;
 use function in_array;
@@ -33,6 +34,7 @@ use function rescue;
 use function sort;
 use function strlen;
 use function tap;
+use function trim;
 
 /**
  * @internal
@@ -84,6 +86,9 @@ final class RequestSensor
             //
         }
 
+        $responseSize = $request->isMethod('HEAD') || in_array($response->getStatusCode(), [204, 304], true)
+            ? 0 : $this->parseResponseSize($response);
+
         return [
             $record = new RequestRecord(
                 method: $request->getMethod(),
@@ -97,7 +102,7 @@ final class RequestSensor
                 duration: array_sum($this->requestState->stageDurations),
                 statusCode: $response->getStatusCode(),
                 requestSize: strlen($request->getContent()),
-                responseSize: $this->parseResponseSize($response),
+                responseSize: $responseSize ?? 0,
                 headers: tap(clone $request->headers, static function ($headers) {
                     $headers->remove('php-auth-user');
                     $headers->remove('php-auth-pw');
@@ -106,13 +111,18 @@ final class RequestSensor
                 payload: clone $request->request,
                 files: clone $request->files,
             ),
-            function () use ($request, $response, $record) {
+            function () use ($request, $response, $record, $responseSize) {
                 return [
                     'v' => 1,
                     't' => 'request',
                     'timestamp' => $this->requestState->timestamp,
                     'deploy' => $this->requestState->deploy,
                     'server' => $this->requestState->server,
+                    'runtime' => 'php',
+                    'runtime_version' => $this->requestState->phpVersion,
+                    'php_version' => $this->requestState->phpVersion,
+                    'laravel_version' => $this->requestState->laravelVersion,
+                    'memory_scope' => 'php',
                     '_group' => hash('xxh128', implode('|', $record->routeMethods).",{$record->routeDomain},{$record->routePath}"),
                     'worker_id' => $this->requestState->workerId,
                     'memory_bytes' => memory_get_usage(),
@@ -133,7 +143,8 @@ final class RequestSensor
                     'duration' => $record->duration,
                     'status_code' => $record->statusCode,
                     'request_size' => $record->requestSize,
-                    'response_size' => $record->responseSize,
+                    'response_size' => $responseSize,
+                    'response_headers' => $this->responseHeaders($response),
                     // --- //
                     'bootstrap' => $this->requestState->stageDurations[ExecutionStage::Bootstrap->value],
                     'before_middleware' => $this->requestState->stageDurations[ExecutionStage::BeforeMiddleware->value],
@@ -172,7 +183,7 @@ final class RequestSensor
         ];
     }
 
-    private function parseResponseSize(Response $response): int
+    private function parseResponseSize(Response $response): ?int
     {
         if (is_string($content = $response->getContent())) {
             return strlen($content);
@@ -192,10 +203,22 @@ final class RequestSensor
             return (int) $length;
         }
 
-        // TODO We are unable to determine the size of the response. We will
-        // set this to `0`. We should offer a way to tell us the size of the
-        // streamed response, e.g., echo LaraowlClient::streaming($content);
-        return 0;
+        return null;
+    }
+
+    /** @return array<string, list<string>> */
+    private function responseHeaders(Response $response): array
+    {
+        $safe = [];
+        $headers = $this->redactHeaders(clone $response->headers, $this->redactHeaders);
+        foreach (['content-type', 'content-encoding', 'content-length'] as $key) {
+            $value = $headers->get($key);
+            if ($value !== null && strlen($value) <= 256) {
+                $safe[$key] = [$key === 'content-type' ? trim(explode(';', $value, 2)[0]) : $value];
+            }
+        }
+
+        return $safe;
     }
 
     private function serializePayload(Request $request, Response $response, RequestRecord $record): string

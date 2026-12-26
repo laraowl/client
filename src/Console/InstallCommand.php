@@ -44,7 +44,7 @@ class InstallCommand extends Command
             return;
         }
 
-        $url = $this->ask('Laraowl Server URL', 'https://laraowl.laraowl.com');
+        $url = $this->ask('Laraowl Server URL', 'https://app.laraowl.com');
         $token = $this->secret('Project Token');
 
         if (! is_string($url) || ! is_string($token) || $token === '') {

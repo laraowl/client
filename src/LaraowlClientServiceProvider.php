@@ -139,12 +139,13 @@ final class LaraowlClientServiceProvider extends ServiceProvider
      *     server_url?: string,
      *     environment?: array{ deploy_id?: string, server_name?: string },
      *     privacy?: array{
+     *         capture_stack?: bool,
      *         capture_source_code?: bool,
      *         capture_payload?: bool,
      *         redact_fields?: string[],
      *         redact_headers?: string[],
      *     },
-     *     ingest?: array{ timeout?: float|int, buffer_size?: int },
+     *     ingest?: array{ timeout?: float|int, buffer_size?: int, async?: bool, spool?: string|null },
      *  }
      */
     private array $laraowlConfig;
@@ -248,11 +249,15 @@ final class LaraowlClientServiceProvider extends ServiceProvider
 
         $this->app->instance(Core::class, $this->core = new Core(
             ingest: new HttpIngest(
-                endpoint: $this->laraowlConfig['server_url'] ?? 'https://laraowl.test',
+                endpoint: $this->laraowlConfig['server_url'] ?? 'https://app.laraowl.com',
                 token: $this->laraowlConfig['token'] ?? '',
-                timeout: $this->laraowlConfig['ingest']['timeout'] ?? 2.0,
+                timeout: max(0.01, min(60.0, $this->laraowlConfig['ingest']['timeout'] ?? 5.0)),
+                autoPath: ($this->laraowlConfig['ingest']['async'] ?? true)
+                    ? (($this->laraowlConfig['ingest']['spool'] ?? null) ?: $this->app->storagePath('framework/laraowl')) : null,
+                capacity: max(1, min(65536, $this->laraowlConfig['ingest']['buffer_size'] ?? 5000)),
+                persist: ! empty($this->laraowlConfig['ingest']['spool']),
                 buffer: new RecordsBuffer(
-                    length: $this->laraowlConfig['ingest']['buffer_size'] ?? 500,
+                    length: max(1, min(500, $this->laraowlConfig['ingest']['buffer_size'] ?? 500)),
                 ),
                 app_url: is_string($url = $this->config->get('app.url')) ? $url : null,
             ),
@@ -263,8 +268,8 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                     basePath: $this->app->basePath(),
                     publicPath: $this->app->publicPath(),
                 ),
-                captureExceptionSourceCode: (bool) ($this->laraowlConfig['privacy']['capture_source_code'] ?? true),
-                captureRequestPayload: (bool) ($this->laraowlConfig['privacy']['capture_payload'] ?? false),
+                captureExceptionSourceCode: ($this->laraowlConfig['privacy']['capture_stack'] ?? true) && ! empty($this->laraowlConfig['privacy']['capture_source_code']),
+                captureRequestPayload: (bool) ($this->laraowlConfig['privacy']['capture_payload'] ?? true),
                 redactPayloadFields: $this->laraowlConfig['privacy']['redact_fields'] ?? ['_token', 'password', 'password_confirmation'],
                 redactHeaders: $this->laraowlConfig['privacy']['redact_headers'] ?? ['Authorization', 'Cookie', 'Proxy-Authorization', 'X-XSRF-TOKEN'],
                 config: $this->config,
@@ -273,7 +278,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
             clock: $clock,
             uuid: $uuid,
             config: [
-                'enabled' => $this->laraowlConfig['enabled'] ?? true,
+                'enabled' => ($this->laraowlConfig['enabled'] ?? true) && ! empty($this->laraowlConfig['token']),
                 'accept_traceparent' => $this->laraowlConfig['accept_traceparent'] ?? false,
                 'trace_hosts' => $this->laraowlConfig['trace_hosts'] ?? [],
                 'sampling' => [

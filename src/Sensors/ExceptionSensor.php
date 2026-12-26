@@ -92,6 +92,8 @@ final class ExceptionSensor
                     'timestamp' => $nowMicrotime,
                     'deploy' => $this->executionState->deploy,
                     'server' => $this->executionState->server,
+                    'runtime' => 'php',
+                    'runtime_version' => $this->executionState->phpVersion,
                     '_group' => hash('xxh128', $record->class.','.$record->code.','.$record->file.','.$record->line),
                     'trace_id' => $this->executionState->trace,
                     'execution_source' => $this->executionState->source,
@@ -218,7 +220,7 @@ final class ExceptionSensor
             return null;
         }
 
-        if (! $this->location->isApplicationFile($file)) {
+        if (! ($file = realpath($file)) || ! str_ends_with($file, '.php') || ! $this->location->isApplicationFile($file)) {
             return null;
         }
 
@@ -234,7 +236,10 @@ final class ExceptionSensor
             $code = new stdClass;
 
             while ($fileObject->key() <= $line - 1 + $context && ! $fileObject->eof()) {
-                $code->{$fileObject->key() + 1} = rtrim($fileObject->fgets(), "\r\n");
+                $number = $fileObject->key() + 1;
+                $text = rtrim($fileObject->fgets(), "\r\n");
+                $code->{$number} = preg_match('/password|secret|authorization|cookie|token|api[_-]?key|private[ _-]?key|bearer |session|credential|owl_ing_|@/i', $text)
+                    ? '[redacted]' : mb_strcut($text, 0, 240);
             }
 
             $this->capturedCodeFrames++;

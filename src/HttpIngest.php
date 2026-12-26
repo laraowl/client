@@ -64,6 +64,9 @@ final class HttpIngest implements IngestContract
         private float $timeout,
         public RecordsBuffer $buffer,
         private ?string $app_url = null,
+        private ?string $autoPath = null,
+        private int $capacity = 5000,
+        private bool $persist = false,
     ) {
         //
     }
@@ -171,10 +174,14 @@ final class HttpIngest implements IngestContract
             return;
         }
 
-        // No queue connection configured: fall back to the synchronous
-        // transmit, same as Telescope falling back to sync when
-        // TELESCOPE_QUEUE is empty. LARAOWL_QUEUE only takes effect once
-        // LARAOWL_QUEUE_CONNECTION opts into queueing.
+        if ($this->autoPath !== null && AutoDelivery::enqueue(
+            $this->autoPath, $this->endpoint, $this->token, $this->timeout,
+            $this->capacity, $this->persist, $this->prepare($records)
+        )) {
+            return;
+        }
+
+        // Restricted hosts without CLI or writable storage retain direct delivery.
         $this->transmitBatch($records);
     }
 
@@ -267,7 +274,17 @@ final class HttpIngest implements IngestContract
 
         $service = config('laraowl.environment.service_name');
         $environment = config('laraowl.environment.name');
+        $release = (array) config('laraowl.release', []);
+        $options = (array) config('laraowl.privacy', []);
+        if (! ($options['capture_user'] ?? true)) {
+            $clean = array_values(array_filter($clean, static fn ($r) => ($r['t'] ?? '') !== 'user'));
+        }
         foreach ($clean as &$record) {
+            $record = $privacy->diagnostics($record, $options);
+            if (empty($record['deploy']) && isset($release['deploy'])) {
+                $record['deploy'] = $release['deploy'];
+            }
+            $record += $release;
             if (is_string($service) && $service !== '') {
                 $record['service_name'] ??= $service;
             }
@@ -298,7 +315,7 @@ final class HttpIngest implements IngestContract
                 'allow_redirects' => false,
                 'http_errors' => false,
             ]);
-            $response = $client->post('/api/records', [
+            $options = [
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->token,
                     'X-Laraowl-Batch-Id' => $batchId ?? Uuid::uuid4()->toString(),
@@ -308,7 +325,17 @@ final class HttpIngest implements IngestContract
                     'app_url' => $this->app_url === null ? null : (new TelemetryPrivacy)->clean(['url' => $this->app_url])['url'],
                     'records' => $this->prepare($records),
                 ],
-            ]);
+            ];
+            $body = json_encode($options['json'], JSON_THROW_ON_ERROR);
+            if (strlen($body) >= 16384 && ($gzip = gzencode($body, 1)) !== false) {
+                $compressed = ['headers' => $options['headers'] + ['Content-Encoding' => 'gzip', 'Content-Type' => 'application/json'], 'body' => $gzip];
+                $response = $client->post('/api/records', $compressed);
+                if ($response->getStatusCode() === 415) {
+                    $response = $client->post('/api/records', $options);
+                }
+            } else {
+                $response = $client->post('/api/records', $options);
+            }
             $status = $response->getStatusCode();
             if ($status === 429 || $status >= 500) {
                 $this->retryAfter = self::delay($response->getHeaderLine('Retry-After'));

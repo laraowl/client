@@ -1,5 +1,12 @@
 <?php
 
+use Illuminate\Foundation\Application;
+use Laraowl\Client\Release;
+
+$release = app() instanceof Application
+    ? Release::detect(base_path())
+    : [];
+
 return [
 
     // Enable or disable monitoring
@@ -10,13 +17,14 @@ return [
     // Application Token and Server URL
     'flow_spool' => env('LARAOWL_FLOW_SPOOL'),
     'token' => env('LARAOWL_TOKEN'),
-    'server_url' => env('LARAOWL_SERVER_URL', 'https://laraowl.test'),
+    'server_url' => env('LARAOWL_SERVER_URL', 'https://app.laraowl.com'),
 
     // Metadata about the environment
+    'release' => $release,
     'environment' => [
-        'service_name' => env('LARAOWL_SERVICE_NAME'),
-        'name' => env('LARAOWL_ENVIRONMENT'),
-        'deploy_id' => env('LARAOWL_DEPLOY'),
+        'service_name' => env('LARAOWL_SERVICE_NAME', 'laravel'),
+        'name' => env('LARAOWL_ENVIRONMENT', env('APP_ENV', 'production')),
+        'deploy_id' => $release['deploy'] ?? null,
         'server_name' => env('LARAOWL_SERVER_NAME', gethostname()),
     ],
 
@@ -26,8 +34,17 @@ return [
 
     // Privacy and Data Redaction
     'privacy' => [
-        'capture_source_code' => env('LARAOWL_CAPTURE_SOURCE_CODE', true),
-        'capture_payload' => env('LARAOWL_CAPTURE_PAYLOAD', false),
+        'capture_stack' => env('LARAOWL_CAPTURE_STACK', true),
+        'capture_source_code' => env('LARAOWL_CAPTURE_SOURCE_CODE', false),
+        'capture_exception_messages' => env('LARAOWL_CAPTURE_EXCEPTION_MESSAGES', true),
+        'capture_log_messages' => env('LARAOWL_CAPTURE_LOG_MESSAGES', true),
+        'capture_user' => env('LARAOWL_CAPTURE_USER', true),
+        'capture_ip' => env('LARAOWL_CAPTURE_IP', true),
+        'capture_context' => env('LARAOWL_CAPTURE_CONTEXT', true),
+        'capture_query_string' => env('LARAOWL_CAPTURE_QUERY_STRING', true),
+        'capture_headers' => env('LARAOWL_CAPTURE_HEADERS', true),
+        'payload_fields' => array_map('trim', explode(',', env('LARAOWL_PAYLOAD_FIELDS', ''))),
+        'capture_payload' => env('LARAOWL_CAPTURE_PAYLOAD', true),
         'redact_fields' => explode(',', env('LARAOWL_REDACT_FIELDS', '_token,password,password_confirmation')),
         'redact_headers' => explode(',', env('LARAOWL_REDACT_HEADERS', 'Authorization,Cookie,Proxy-Authorization,X-XSRF-TOKEN')),
     ],
@@ -53,23 +70,14 @@ return [
 
     // Transmission Settings
     'ingest' => [
-        'timeout' => (float) env('LARAOWL_INGEST_TIMEOUT', 2.0),
-        'buffer_size' => (int) env('LARAOWL_INGEST_BUFFER', 500),
+        'timeout' => (float) env('LARAOWL_INGEST_TIMEOUT', 5.0),
+        'buffer_size' => (int) env('LARAOWL_INGEST_BUFFER', 5000),
+        'async' => env('LARAOWL_INGEST_ASYNC', true),
+        'spool' => env('LARAOWL_INGEST_SPOOL'),
     ],
 
-    // Queue Settings
-    //
-    // When a connection is set, the HTTP POST to the Laraowl server is
-    // dispatched to a queued job instead of blocking the request/command while
-    // it completes. Leave LARAOWL_QUEUE_CONNECTION empty to keep the current
-    // synchronous behavior; LARAOWL_QUEUE only names which queue to use once
-    // queueing is enabled.
-    //
-    // LARAOWL_QUEUE defaults to null, meaning the connection's own default
-    // queue -- so setting LARAOWL_QUEUE_CONNECTION alone is enough and a
-    // stock `php artisan queue:work <connection>` picks the batches up. Name
-    // a queue here only if you also run a worker listening on it, otherwise
-    // the batches pile up unprocessed and telemetry stops with no error.
+    // Optional Laravel queue override. Otherwise use the self-starting sender.
+    // Only select a named queue if your application already listens to it.
     'queue' => [
         'connection' => env('LARAOWL_QUEUE_CONNECTION'),
         // Requires server-side batch deduplication. Queued sends honor Retry-After
