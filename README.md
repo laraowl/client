@@ -41,6 +41,24 @@ Set any switch to `false` to turn it off. To include source excerpts, enable bot
 - **Headers** are limited to selected content, encoding and accept headers. Authorization and cookies are excluded.
 - **Redaction** applies before delivery. Use `LARAOWL_REDACT_FIELDS` and `LARAOWL_REDACT_HEADERS` to specify additional exclusions.
 
+## User profiles
+
+By default, project members can see the authenticated user's ID, name and email when available. Set these options in the monitored application before sending traffic.
+
+```dotenv
+LARAOWL_CAPTURE_USER=true
+LARAOWL_CAPTURE_USER_ID=true
+LARAOWL_CAPTURE_USER_NAME=true
+LARAOWL_CAPTURE_USER_EMAIL=true
+LARAOWL_HASH_USER_ID=false
+```
+
+Set either of the first two options to `false` to omit the profile and its request references. Name and email can be disabled separately. For pseudonymous tracking, enable `LARAOWL_HASH_USER_ID` and supply a private random `LARAOWL_USER_HASH_KEY`. The SDK uses HMAC-SHA256 and omits name and email. Without a key it omits the identity entirely. Use a different key per project and the same key across services that share an identity namespace.
+
+Changes apply to future telemetry. Previously collected records remain until deleted or expired. Check custom logs and request fields separately.
+
+Laravel PHP reads the authenticated user's identifier, name and email. A custom `LaraowlClient::user()` resolver may provide `id`, `name` and `username` (the email address). Rebuild cached configuration after updating the SDK.
+
 ## Releases and distributed traces
 
 Give each service a stable name. LaraOwl detects releases from deployment variables, Git metadata or the root package version when Laravel loads or caches configuration. Set `LARAOWL_RELEASE` explicitly if your build omits that metadata.

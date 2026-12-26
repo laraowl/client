@@ -10,6 +10,7 @@ use function array_intersect_key;
 use function array_slice;
 use function basename;
 use function explode;
+use function hash_hmac;
 use function in_array;
 use function is_array;
 use function is_bool;
@@ -22,9 +23,11 @@ use function preg_replace;
 use function preg_replace_callback;
 use function str_contains;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function strpbrk;
 use function strtolower;
+use function substr;
 use function trim;
 use function urldecode;
 
@@ -48,8 +51,8 @@ final class TelemetryPrivacy
     /**
      * Filter resolved records before queueing and before direct transmission.
      *
-     * @param array<string, mixed> $record
-     * @param array<string, mixed> $options
+     * @param  array<string, mixed>  $record
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
     public function diagnostics(array $record, array $options): array
@@ -80,8 +83,43 @@ final class TelemetryPrivacy
         if (! ($options['capture_context'] ?? true)) {
             unset($record['context'], $record['extra']);
         }
-        if (! ($options['capture_user'] ?? true)) {
+        $profile = ($record['t'] ?? '') === 'user';
+        $hash = (bool) ($options['hash_user_id'] ?? false);
+        $key = $options['user_hash_key'] ?? null;
+        $enabled = ($options['capture_user'] ?? true) && ($options['capture_user_id'] ?? true)
+            && (! $hash || (is_string($key) && trim($key) !== ''));
+        if (! $enabled) {
             unset($record['user'], $record['user_id']);
+            if ($profile) {
+                unset($record['id']);
+            }
+        }
+        if ($profile && (! $enabled || $hash || ! ($options['capture_user_name'] ?? true))) {
+            unset($record['name']);
+        }
+        if ($profile && (! $enabled || $hash || ! ($options['capture_user_email'] ?? true) || $this->sensitive('email'))) {
+            unset($record['username'], $record['email']);
+        }
+        foreach ($profile ? ['id'] : ['user', 'user_id'] as $field) {
+            if (! isset($record[$field])) {
+                continue;
+            }
+            $id = $record[$field];
+            if (is_array($id)) {
+                $id = $id['id'] ?? null;
+            }
+            if (! is_string($id) && ! is_int($id)) {
+                unset($record[$field]);
+
+                continue;
+            }
+            $id = (string) $id;
+            // Automatic delivery and queued retries prepare the same records again.
+            if ($hash && is_string($key) && $id !== '' && ! str_starts_with($id, 'guest_')
+                && ! preg_match('/^h_[a-f0-9]{62}$/D', $id)) {
+                $id = 'h_'.substr(hash_hmac('sha256', $id, $key), 0, 62);
+            }
+            $record[$field] = is_array($record[$field]) ? ['id' => $id] : $id;
         }
         if (! ($options['capture_ip'] ?? true)) {
             unset($record['ip']);

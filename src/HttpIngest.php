@@ -15,8 +15,11 @@ use Throwable;
 use UnexpectedValueException;
 
 use function app;
+use function array_filter;
+use function array_values;
 use function config;
 use function ctype_digit;
+use function gzencode;
 use function is_array;
 use function is_string;
 use function json_decode;
@@ -24,6 +27,7 @@ use function json_encode;
 use function max;
 use function min;
 use function now;
+use function strlen;
 use function time;
 use function trim;
 
@@ -275,10 +279,8 @@ final class HttpIngest implements IngestContract
         $service = config('laraowl.environment.service_name');
         $environment = config('laraowl.environment.name');
         $release = (array) config('laraowl.release', []);
+        /** @var array<string, mixed> $options */
         $options = (array) config('laraowl.privacy', []);
-        if (! ($options['capture_user'] ?? true)) {
-            $clean = array_values(array_filter($clean, static fn ($r) => ($r['t'] ?? '') !== 'user'));
-        }
         foreach ($clean as &$record) {
             $record = $privacy->diagnostics($record, $options);
             if (empty($record['deploy']) && isset($release['deploy'])) {
@@ -294,7 +296,7 @@ final class HttpIngest implements IngestContract
         }
         unset($record);
 
-        return $clean;
+        return array_values(array_filter($clean, static fn ($r) => ($r['t'] ?? '') !== 'user' || isset($r['id'])));
     }
 
     /**

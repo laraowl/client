@@ -22,6 +22,7 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernelContract;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Events\Terminating;
@@ -91,13 +92,16 @@ use Throwable;
 
 use function array_filter;
 use function array_keys;
+use function array_replace;
 use function array_values;
 use function class_exists;
 use function config;
 use function defined;
 use function is_array;
 use function is_string;
+use function max;
 use function microtime;
+use function min;
 
 /**
  * @internal
@@ -208,6 +212,13 @@ final class LaraowlClientServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../config/laraowl.php', 'laraowl');
 
         $this->config = $this->app->make(Repository::class);
+
+        // Laravel merges only the top level. Keep new privacy switches available
+        // to applications that published an earlier configuration file.
+        if (! ($this->app instanceof CachesConfiguration && $this->app->configurationIsCached())) {
+            $defaults = require __DIR__.'/../config/laraowl.php';
+            $this->config->set('laraowl.privacy', array_replace($defaults['privacy'], (array) $this->config->get('laraowl.privacy', [])));
+        }
 
         $this->laraowlConfig = $this->config->get('laraowl') ?? []; // @phpstan-ignore assign.propertyType
     }
