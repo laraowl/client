@@ -2,6 +2,7 @@
 
 namespace Laraowl\Client\Tests\Unit;
 
+use Closure;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Promise\FulfilledPromise;
@@ -191,6 +192,8 @@ final class HttpIngestQueueTest extends TestCase
         // allowed" the moment the driver pushes the payload.
         putenv('LARAOWL_QUEUE_CONNECTION=redis');
         $this->rebindConfig();
+        Container::getInstance()->make('config')->set('laraowl.environment.name', 'production');
+        Container::getInstance()->make('config')->set('laraowl.environment.service_name', 'laravel');
 
         $ingest = $this->makeIngest();
         $ingest->write([
@@ -279,9 +282,6 @@ final class HttpIngestQueueTest extends TestCase
 
     public function test_http_transport_preserves_explicit_batch_ids_and_assigns_new_ones_for_independent_sends(): void
     {
-        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
-            $this->markTestSkipped('Global HTTP handler injection requires Guzzle 8.');
-        }
 
         $ids = [];
         $handler = static function ($request) use (&$ids) {
@@ -289,7 +289,7 @@ final class HttpIngestQueueTest extends TestCase
 
             return new FulfilledPromise(new Response(200));
         };
-        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        $this->handlerFactory(static fn () => $handler);
         try {
             $ingest = $this->makeIngest();
             $record = ['t' => 'log', 'message' => 'same'];
@@ -304,7 +304,7 @@ final class HttpIngestQueueTest extends TestCase
             $this->assertTrue(Uuid::isValid($ids[3]));
             $this->assertNotSame($ids[2], $ids[3]);
         } finally {
-            Utils::setDefaultHandlerFactory(null);
+            $this->handlerFactory(null);
         }
     }
 
@@ -322,30 +322,24 @@ final class HttpIngestQueueTest extends TestCase
         $job = serialize($this->dispatchedJobs[0]);
         $this->assertStringNotContainsString('PRIVATE_SENTINEL', $job);
         $this->assertStringContainsString('amount', $job);
-        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
-            return;
-        }
         $body = '';
         $handler = static function ($request) use (&$body) {
             $body = (string) $request->getBody();
 
             return new FulfilledPromise(new Response(200));
         };
-        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        $this->handlerFactory(static fn () => $handler);
         try {
-            $ingest->writeNow($record);
+            $this->attachHandler($ingest)->writeNow($record);
             $this->assertStringNotContainsString('PRIVATE_SENTINEL', $body);
             $this->assertStringContainsString('page=2', $body);
         } finally {
-            Utils::setDefaultHandlerFactory(null);
+            $this->handlerFactory(null);
         }
     }
 
     public function test_worker_retries_transient_responses_with_the_same_id_and_fails_permanent_errors(): void
     {
-        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
-            $this->markTestSkipped('Requires Guzzle 8.');
-        }
         config(['laraowl.queue.retry' => true]);
         $core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
         $core->ingest = $this->makeIngest();
@@ -363,8 +357,9 @@ final class HttpIngestQueueTest extends TestCase
 
             return new FulfilledPromise(new Response(array_shift($statuses), $headers, 'PRIVATE_SENTINEL'));
         };
-        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        $this->handlerFactory(static fn () => $handler);
         try {
+            $this->attachHandler($core->ingest);
             $serialized = serialize(new TransmitRecords([['t' => 'log']]));
             foreach ([[1, 5, false], [2, 30, false], [3, null, false], [1, null, true], [20, null, true], [1, 5, false], [3, 45, false], [4, 120, false], [5, 240, false], [1, 86400, false], [19, 300, false]] as [$attempt,$delay,$fail]) {
                 $job = unserialize($serialized);
@@ -380,7 +375,7 @@ final class HttpIngestQueueTest extends TestCase
             $this->assertCount(1, array_unique($ids));
             $this->assertStringNotContainsString('PRIVATE_SENTINEL', implode(' ', $this->loggedErrors));
         } finally {
-            Utils::setDefaultHandlerFactory(null);
+            $this->handlerFactory(null);
         }
     }
 
@@ -403,9 +398,6 @@ final class HttpIngestQueueTest extends TestCase
 
     public function test_403_pauses_only_that_project_without_dispatching_or_failing_jobs(): void
     {
-        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
-            $this->markTestSkipped('Requires Guzzle 8.');
-        }
         config(['laraowl.queue.retry' => true, 'laraowl.queue.connection' => 'database']);
         $this->bindDispatcher(fn () => $this->fail('Should not dispatch during pause'));
         $core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
@@ -416,8 +408,9 @@ final class HttpIngestQueueTest extends TestCase
         $handler = static function () use (&$count) {
             return new FulfilledPromise(new Response(++$count === 1 ? 403 : 200, ['Retry-After' => '300']));
         };
-        Utils::setDefaultHandlerFactory(static fn () => $handler);
+        $this->handlerFactory(static fn () => $handler);
         try {
+            $this->attachHandler($core->ingest);
             $job = new TransmitRecords([['t' => 'log']]);
             $driver = $this->createMock(Job::class);
             $driver->expects($this->never())->method('release');
@@ -425,7 +418,7 @@ final class HttpIngestQueueTest extends TestCase
             $job->setJob($driver);
             $job->handle($core);
             $job->handle($core);
-            $ingest = $make();
+            $ingest = $this->attachHandler($make());
             $ingest->write(['t' => 'log']);
             $ingest->digest();
             self::assertSame(403, $ingest->deliver([], null));
@@ -434,19 +427,16 @@ final class HttpIngestQueueTest extends TestCase
             self::assertSame(2, $count);
             self::assertFalse($core->paused());
         } finally {
-            Utils::setDefaultHandlerFactory(null);
+            $this->handlerFactory(null);
         }
     }
 
     public function test_transport_is_reused_per_sender_but_credentials_and_batch_ids_are_not_shared(): void
     {
-        if (! method_exists(Utils::class, 'setDefaultHandlerFactory')) {
-            $this->markTestSkipped('Requires Guzzle 8.');
-        }
 
         $requests = [];
         $clients = 0;
-        Utils::setDefaultHandlerFactory(static function () use (&$clients, &$requests) {
+        $this->handlerFactory(static function () use (&$clients, &$requests) {
             $id = ++$clients;
 
             return static function ($request) use ($id, &$requests) {
@@ -457,14 +447,14 @@ final class HttpIngestQueueTest extends TestCase
         });
 
         try {
-            $first = new HttpIngest('https://test.invalid', 'first', 1, new RecordsBuffer(10));
-            $second = new HttpIngest('https://test.invalid', 'second', 1, new RecordsBuffer(10));
+            $first = $this->attachHandler(new HttpIngest('https://test.invalid', 'first', 1, new RecordsBuffer(10)));
+            $second = $this->attachHandler(new HttpIngest('https://test.invalid', 'second', 1, new RecordsBuffer(10)));
             self::assertSame(200, $first->deliver([], 'a'));
             self::assertSame(200, $second->deliver([], 'b'));
             self::assertSame(200, $first->deliver([], 'c'));
             self::assertSame([[1, 'Bearer first', 'a'], [2, 'Bearer second', 'b'], [1, 'Bearer first', 'c']], $requests);
         } finally {
-            Utils::setDefaultHandlerFactory(null);
+            $this->handlerFactory(null);
         }
     }
 
@@ -485,15 +475,39 @@ final class HttpIngestQueueTest extends TestCase
         ]));
     }
 
+    private ?Closure $fallbackFactory = null;
+
+    private function handlerFactory(?Closure $factory): void
+    {
+        if (method_exists(Utils::class, 'setDefaultHandlerFactory')) {
+            Utils::setDefaultHandlerFactory($factory);
+        } else {
+            $this->fallbackFactory = $factory;
+        }
+    }
+
+    // Guzzle 7 has no global factory. Inject the same mock into this sender only.
+    private function attachHandler(HttpIngest $sender): HttpIngest
+    {
+        if ($this->fallbackFactory !== null) {
+            (new ReflectionProperty($sender, 'client'))->setValue($sender, new Client([
+                'base_uri' => 'https://example.invalid', 'handler' => ($this->fallbackFactory)(),
+                'http_errors' => false, 'allow_redirects' => false,
+            ]));
+        }
+
+        return $sender;
+    }
+
     private function makeIngest(): HttpIngest
     {
         // Unroutable loopback port: the synchronous fallback path fails fast
         // (connection refused) instead of hitting the network or timing out.
-        return new HttpIngest(
+        return $this->attachHandler(new HttpIngest(
             endpoint: 'http://127.0.0.1:1',
             token: 'test-token',
             timeout: 0.5,
             buffer: new RecordsBuffer(10),
-        );
+        ));
     }
 }
