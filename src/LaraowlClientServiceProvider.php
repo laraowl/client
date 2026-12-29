@@ -346,6 +346,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
             if ($this->core->enabled() && is_array($queues) && $queues !== []) {
                 $schedule->call(new Sensors\QueueDepthSensor($this->core, $queues))->name('laraowl:queue-depth')->everyMinute();
             }
+            $schedule->call(fn () => DependencyInventory::send($this->core))->name('laraowl:dependencies')->hourly();
             $schedule->call(new SecurityAuditSensor($this->core))->hourly();
         });
     }

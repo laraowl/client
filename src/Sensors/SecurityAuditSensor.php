@@ -11,12 +11,8 @@ use Laraowl\Client\Support\DirectoryListing;
 use function app;
 use function base_path;
 use function config;
-use function count;
 use function implode;
 use function in_array;
-use function is_array;
-use function is_string;
-use function json_decode;
 use function md5;
 use function md5_file;
 use function now;
@@ -43,13 +39,12 @@ final class SecurityAuditSensor
             'hashes' => $this->auditFileIntegrity(),
             'environment' => $this->auditEnvironment(),
             'public_files' => $this->auditPublicFolder(),
-            'dependencies' => $this->auditDependencies(),
-            'system' => [
+            'system' => config('laraowl.inventory.runtime', true) ? [
                 'php_version' => PHP_VERSION,
                 'laravel_version' => app()->version(),
                 'server_software' => $_SERVER['SERVER_SOFTWARE'] ?? 'unknown',
                 'os' => PHP_OS,
-            ],
+            ] : [],
             'timestamp' => now()->timestamp,
         ];
 
@@ -146,33 +141,5 @@ final class SecurityAuditSensor
             (string) ($_SERVER['SERVER_SOFTWARE'] ?? ''),
             File::exists($htaccess) ? File::get($htaccess) : null,
         );
-    }
-
-    /** @return array<string, mixed> */
-    private function auditDependencies(): array
-    {
-        $path = base_path('composer.lock');
-        if (! File::exists($path)) {
-            return [];
-        }
-
-        $lock = json_decode(File::get($path), true);
-        $packages = [];
-
-        if (! is_array($lock) || ! is_array($lock['packages'] ?? null)) {
-            return [];
-        }
-
-        foreach ($lock['packages'] as $package) {
-            if (! is_array($package) || ! is_string($package['name'] ?? null) || ! is_string($package['version'] ?? null)) {
-                continue;
-            }
-            $packages[$package['name']] = $package['version'];
-        }
-
-        return [
-            'count' => count($packages),
-            'packages' => $packages,
-        ];
     }
 }

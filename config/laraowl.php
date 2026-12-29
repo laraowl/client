@@ -14,6 +14,14 @@ return [
 
     'monitor_queues' => array_values(array_filter(array_map('trim', explode(',', (string) env('LARAOWL_MONITOR_QUEUES', ''))), 'strlen')),
 
+    'inventory' => [
+        'enabled' => env('LARAOWL_DEPENDENCY_MONITORING', true),
+        'runtime' => env('LARAOWL_CAPTURE_RUNTIME_VERSIONS', true),
+        'packages' => env('LARAOWL_CAPTURE_DEPENDENCIES', true),
+        'public' => array_map('trim', explode(',', (string) env('LARAOWL_PUBLIC_PACKAGES', ''))),
+        'instance' => env('LARAOWL_INSTANCE_ID'),
+    ],
+
     // Application Token and Server URL
     'flow_spool' => env('LARAOWL_FLOW_SPOOL'),
     'token' => env('LARAOWL_TOKEN'),
