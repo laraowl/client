@@ -99,7 +99,7 @@ final class Core
         $this->ingest->write([
             't' => 'custom-event', 'v' => 1, 'name' => $name, 'timestamp' => $this->clock->microtime(),
             'trace_id' => $this->executionState->trace, 'execution_id' => $this->executionState->id(),
-            'properties' => $properties,
+            'properties' => (new TelemetryPrivacy)->clean($properties, 0, true),
         ]);
     }
 

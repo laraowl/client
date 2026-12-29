@@ -15,6 +15,7 @@ use function in_array;
 use function is_array;
 use function is_bool;
 use function is_int;
+use function is_scalar;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -23,7 +24,6 @@ use function preg_replace;
 use function preg_replace_callback;
 use function str_contains;
 use function str_replace;
-use function str_starts_with;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -57,6 +57,23 @@ final class TelemetryPrivacy
      */
     public function diagnostics(array $record, array $options): array
     {
+        if (! ($options['capture_server'] ?? true)) {
+            unset($record['server']);
+        }
+        if (! ($options['capture_execution_ids'] ?? true)) {
+            unset($record['execution_id'], $record['worker_id']);
+        }
+        if (in_array($record['t'] ?? '', ['cache-event', 'cache'], true)) {
+            $cacheKey = $record['key'] ?? null;
+            if (! ($options['capture_cache_keys'] ?? true) || $this->sensitive('cachekey') || ! is_string($cacheKey)
+                || preg_match('~password|passwd|bearer|session|token|secret|api[_-]?key|authorization|cookie|signature|owl_ing_|@|[a-z0-9_-]{40,}~i', $cacheKey)) {
+                $record['key'] = self::MASK;
+            }
+        }
+        if (($record['t'] ?? '') === 'query' && ! ($options['capture_sql'] ?? true)) {
+            $record['sql'] = self::MASK;
+            unset($record['bindings']);
+        }
         if (! ($options['capture_headers'] ?? true)) {
             unset($record['headers'], $record['response_headers']);
         } else {
@@ -89,7 +106,7 @@ final class TelemetryPrivacy
         $enabled = ($options['capture_user'] ?? true) && ($options['capture_user_id'] ?? true)
             && (! $hash || (is_string($key) && trim($key) !== ''));
         if (! $enabled) {
-            unset($record['user'], $record['user_id']);
+            unset($record['user'], $record['user_id'], $record['subject_key']);
             if ($profile) {
                 unset($record['id']);
             }
@@ -115,7 +132,7 @@ final class TelemetryPrivacy
             }
             $id = (string) $id;
             // Automatic delivery and queued retries prepare the same records again.
-            if ($hash && is_string($key) && $id !== '' && ! str_starts_with($id, 'guest_')
+            if ($hash && is_string($key) && $id !== ''
                 && ! preg_match('/^h_[a-f0-9]{62}$/D', $id)) {
                 $id = 'h_'.substr(hash_hmac('sha256', $id, $key), 0, 62);
             }
@@ -205,23 +222,25 @@ final class TelemetryPrivacy
 
     private function sensitive(string $key): bool
     {
-        return isset($this->keys[$key]) || (bool) preg_match('/(?:password|passwordconfirmation|passwd|passphrase|authorization|cookie|cookies|token|apikey|secret|privatekey|phpauthpw|sessionid|webhookurl)$/D', $key);
+        return isset($this->keys[$key]) || in_array($key, ['pan', 'card'], true) || (bool) preg_match('/(?:password|passwordconfirmation|passwd|passphrase|authorization|cookie|cookies|token|apikey|secret|privatekey|phpauthpw|sessionid|webhookurl|cardnumber|creditcard|cardpan|cvv2?|cvc2?|otp|otpcode|otpvalue|verificationcode|onetimecode|onetimepassword|securitycode|recoverycode|passcode|mfacode|twofactorcode|pin|pincode)$/D', $key);
     }
 
     /**
      * @param  array<array-key,mixed>  $data
      * @return array<array-key,mixed>
      */
-    public function clean(array $data, int $depth = 0): array
+    public function clean(array $data, int $depth = 0, bool $properties = false): array
     {
         foreach ($data as $key => $value) {
             $field = is_string($key) ? $this->canonical($key) : '';
-            if ($depth > 48 || $this->sensitive($field)) {
+            $custom = $properties || $field === 'properties';
+            if ($depth > 48 || $this->sensitive($field)
+                || ($custom && is_scalar($value) && preg_match('/(?<![a-z0-9])(?:[0-9][ -]?){12,18}[0-9](?![a-z0-9])/i', (string) $value))) {
                 $data[$key] = self::MASK;
             } elseif (is_array($value)) {
-                $data[$key] = $this->clean($value, $depth + 1);
+                $data[$key] = $this->clean($value, $depth + 1, $custom);
             } elseif ($value instanceof stdClass) {
-                $data[$key] = (object) $this->clean((array) $value, $depth + 1);
+                $data[$key] = (object) $this->clean((array) $value, $depth + 1, $custom);
             } elseif (is_string($value)) {
                 $data[$key] = $this->text($field, $value, $depth);
             }
@@ -233,14 +252,14 @@ final class TelemetryPrivacy
     private function text(string $field, string $value, int $depth): string
     {
         // Native sensors encode these structures inside the outer JSON record.
-        if (in_array($field, ['headers', 'payload', 'context', 'extra', 'trace', 'body', 'attributes'], true)
+        if (in_array($field, ['headers', 'payload', 'context', 'extra', 'trace', 'body', 'attributes', 'properties'], true)
             && preg_match('/^\s*[\[{]/', $value)) {
             $decoded = json_decode($value, false, 48);
             if (! is_array($decoded) && ! $decoded instanceof stdClass) {
                 return self::MASK;
             }
 
-            $clean = $this->clean((array) $decoded, $depth + 1);
+            $clean = $this->clean((array) $decoded, $depth + 1, $field === 'properties');
 
             return (string) json_encode($decoded instanceof stdClass ? (object) $clean : $clean, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
         }
@@ -252,13 +271,21 @@ final class TelemetryPrivacy
             $value = preg_replace_callback('~([?&;])([^&;=#\s]+)=([^&;#\s]*)~', function (array $parts): string {
                 $key = $this->canonical(urldecode($parts[2]));
 
-                return $this->sensitive($key) ? $parts[1].$parts[2].'='.self::MASK : $parts[0];
+                return $this->sensitive($key) || in_array($key, ['code', 'auth', 'key', 'signature', 'xamzsignature', 'xgoogsignature', 'sig'], true) ? $parts[1].$parts[2].'='.self::MASK : $parts[0];
             }, $value) ?? self::MASK;
+        }
+
+        if (in_array($field, ['message', 'exceptionpreview', 'key', 'body', 'url', 'description', 'note', 'value'], true) && strlen($value) >= 13) {
+            $value = preg_replace('/(?<![a-z0-9])(?:[0-9][ -]?){12,18}[0-9](?![a-z0-9])/i', self::MASK, $value) ?? self::MASK;
+        }
+        if (in_array($field, ['message', 'exceptionpreview', 'key', 'body', 'description', 'note', 'value'], true)
+            && preg_match('/\b(?:password|passwd|api[_ -]?key|secret|(?:access[_ -]?|refresh[_ -]?)?token|cookie|authorization|pan|card[_ -]?number|credit[_ -]?card|cvv2?|cvc2?|otp|pin|passcode|mfa[_ -]?code|two[_ -]?factor[_ -]?code|passphrase)\b["\x27]?\s*[:=]/i', $value)) {
+            return self::MASK;
         }
 
         return preg_replace([
             '/\bBearer\s+[^\s,;]+/i',
-            '/\bowl_ing_[A-Za-z0-9]{48}\b/',
+            '/owl_ing_[A-Za-z0-9]{48}/',
             '/\b((?:password|passwd|secret|api[_-]?key|(?:access[_-]?|refresh[_-]?)?token)\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|[^\s,;&]+)/i',
         ], ['Bearer '.self::MASK, self::MASK, '$1'.self::MASK], $value) ?? self::MASK;
     }

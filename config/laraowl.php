@@ -34,6 +34,10 @@ return [
 
     // Privacy and Data Redaction
     'privacy' => [
+        'capture_cache_keys' => env('LARAOWL_CAPTURE_CACHE_KEYS', true),
+        'capture_sql' => env('LARAOWL_CAPTURE_SQL', true),
+        'capture_server' => env('LARAOWL_CAPTURE_SERVER', true),
+        'capture_execution_ids' => env('LARAOWL_CAPTURE_EXECUTION_IDS', true),
         'capture_stack' => env('LARAOWL_CAPTURE_STACK', true),
         'capture_source_code' => env('LARAOWL_CAPTURE_SOURCE_CODE', false),
         'capture_exception_messages' => env('LARAOWL_CAPTURE_EXCEPTION_MESSAGES', true),
