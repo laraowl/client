@@ -1,6 +1,10 @@
 # LaraOwl for Laravel
 
+> **Upgrading to v1.4.0?** [Follow the upgrade checklist](RELEASE_NOTES.md#upgrade-from-v130). Update Community to v1.5.0 and migrate first, or confirm Cloud accepts security events and inventory. On older receivers, set both `LARAOWL_CAPTURE_SECURITY_EVENTS=false` and `LARAOWL_DEPENDENCY_MONITORING=false` before upgrading. Older servers may reject mixed batches.
+
 `laraowl/client` connects a Laravel application to LaraOwl. Follow a request from its route to the queries, cache operations, outgoing HTTP calls and exceptions it triggered. The client also tracks jobs, commands, scheduled tasks, mail and notifications.
+
+> **Carbon 2 security warning** — Laravel 10 requires Carbon 2, which is affected by [GHSA-5cvh-686p-h46c](https://github.com/CarbonPHP/carbon/security/advisories/GHSA-5cvh-686p-h46c) and [GHSA-3hfg-7jjg-93f8](https://github.com/CarbonPHP/carbon/security/advisories/GHSA-3hfg-7jjg-93f8). Long inputs to `Carbon::translateTimeString()` or `CarbonInterval::createFromFormat()` can cause excessive CPU use. This SDK retains Carbon 2 compatibility without fixing those issues. Avoid passing untrusted input to these methods. Upgrade to a compatible Laravel release and require `nesbot/carbon:^3.17` in your application, then run `composer audit --no-dev`. The SDK requires at least 3.17.0 when using Carbon 3.
 
 **Requirements** · PHP 8.2 or later with zlib and Laravel 10–13. Install with Composer.
 
@@ -41,6 +45,14 @@ Set any switch to `false` to turn it off. To include source excerpts, enable bot
 - **Headers** are limited to selected content, encoding and accept headers. Authorization and cookies are excluded.
 - **Redaction** applies before delivery. Use `LARAOWL_REDACT_FIELDS` and `LARAOWL_REDACT_HEADERS` to specify additional exclusions.
 
+## Activity privacy
+
+Set these options in the monitored service. Each defaults to `true`. Set
+`LARAOWL_CAPTURE_CACHE_KEYS=false` to hide cache keys, `LARAOWL_CAPTURE_SERVER=false`
+to omit server names or `LARAOWL_CAPTURE_EXECUTION_IDS=false` to omit worker and
+execution identifiers. Sensitive cache keys stay redacted. Use
+`LARAOWL_CAPTURE_SQL=false` to omit SQL text. Trace and span IDs still link events.
+
 ## User profiles
 
 By default, project members can see the authenticated user's ID, name and email when available. Set these options in the monitored application before sending traffic.
@@ -58,6 +70,50 @@ Set either of the first two options to `false` to omit the profile and its reque
 Changes apply to future telemetry. Previously collected records remain until deleted or expired. Check custom logs and request fields separately.
 
 Laravel PHP reads the authenticated user's identifier, name and email. A custom `LaraowlClient::user()` resolver may provide `id`, `name` and `username` (the email address). Rebuild cached configuration after updating the SDK.
+
+## Dependency monitoring
+
+The Laravel scheduler runs `laraowl:dependencies` hourly when the client is enabled. It reports the scheduler's PHP version, Laravel version, selected loaded extensions and allowed non-development Composer packages. Run it with the same release and PHP environment as the service you want to monitor. A scheduler on one node cannot inspect other nodes.
+
+The SDK reads Composer's installed versions and uses `composer.lock` only as a fallback. It sends names, versions and dependency kinds for allowed packages, plus an omitted count. It does not upload the manifest or lock file. Extend the built-in list with `LARAOWL_PUBLIC_PACKAGES=vendor/public-one,vendor/public-two` only for names approved for reporting. Laravel's version belongs to runtime capture. Disabling inventory alone leaves the separate security audit in place.
+
+| Application setting | Default | Effect |
+| --- | --- | --- |
+| `LARAOWL_DEPENDENCY_MONITORING` | `true` | Send scheduled inventory reports |
+| `LARAOWL_CAPTURE_RUNTIME_VERSIONS` | `true` | Include runtime versions in the inventory |
+| `LARAOWL_CAPTURE_DEPENDENCIES` | `true` | Include supported package versions |
+| `LARAOWL_INSTANCE_ID` | Automatic | Override the identity of this reporting instance |
+
+Leave `LARAOWL_INSTANCE_ID` unset to use the hostname. For changing hostnames, assign a stable, distinct value to each concurrent replica of the same service, such as `web-01` and `web-02`. The inventory sends a SHA-256 digest of the identifier. Avoid secrets and customer data in this value.
+
+An unchanged inventory can send a heartbeat instead of the package list for up to 24 hours. Check **Insights → Dependencies** after the first scheduled report. The receiving server matches reported versions against its local advisory feeds. Missing coverage cannot establish that an application is free of vulnerabilities.
+
+## Security events
+
+Upgrade your ingestion server to support `security-event` records before updating the client. Capture is on by default and follows trace sampling. Set `LARAOWL_CAPTURE_SECURITY_EVENTS=false` to disable it. Rebuild cached configuration and restart long-running processes after changing this setting.
+
+| Source | Recorded outcomes |
+| --- | --- |
+| Laravel authentication events | `auth.login_success`, `auth.login_failed`, `auth.lockout`, `auth.password_reset`, `session.invalidated` (sign-out of a known account on this or other devices) |
+| Fortify two-factor failure | `auth.mfa_failed` |
+| Spatie Permission role or permission changes on users, when package events are enabled | `user.permission_changed` |
+| Authorization exception on a handled response or HTTP 429 | `authorization.denied`, `api.rate_limited` |
+
+Each outcome shares its trace ID with the request. A login redirect, a hidden menu item or a 403 status alone does not count as a failed login. The client records observations without blocking requests.
+
+For custom authentication flows, record an outcome from the table only when your application does not already dispatch the corresponding event. Use `upload.suspicious` for confirmed scanner findings and `response.sensitive_data` for confirmed exposures your application detects.
+
+```php
+use Laraowl\Client\Facades\LaraowlClient;
+
+if ($scannerConfirmedSuspiciousUpload) {
+    LaraowlClient::securityEvent('upload.suspicious', $request->user());
+}
+```
+
+The optional second argument accepts an authenticated user or its ID. Security events use a pseudonym scoped to the ingestion token and never include credentials, raw account IDs, file contents or response bodies. When Laravel resolves the account, a failed login can be correlated with a subsequent success. An unknown account has no pseudonym. Rotating the token changes the pseudonym. Disable user or user ID capture to omit it. Disable IP capture to omit the request IP. Ordinary request and profile records follow their own privacy settings.
+
+Set `LARAOWL_DETECT_TOKEN_EXPOSURE=true` to check for your project's exact `owl_ing_` key in response headers at the framework hook. This optional check skips Set-Cookie and stops after 16 KiB of header values. It emits `response.sensitive_data` without copying the matching header or reading the response body. It does not inspect files or detect arbitrary secrets. Leave it off for endpoints that intentionally return an ingestion key.
 
 ## Releases and distributed traces
 

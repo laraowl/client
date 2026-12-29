@@ -37,4 +37,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file RELEASE_NOTES.md
