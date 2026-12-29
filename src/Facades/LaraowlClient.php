@@ -9,6 +9,7 @@ use Throwable;
 use function call_user_func;
 
 /**
+ * @method static void securityEvent(string $name, \Illuminate\Contracts\Auth\Authenticatable|int|string|null $subject = null)
  * @method static void event(string $name, array<string, scalar|null> $properties = [])
  * @method static void user(callable $callback)
  * @method static callable guzzleMiddleware()

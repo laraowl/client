@@ -34,6 +34,8 @@ return [
 
     // Privacy and Data Redaction
     'privacy' => [
+        'detect_token_exposure' => env('LARAOWL_DETECT_TOKEN_EXPOSURE', false),
+        'capture_security_events' => env('LARAOWL_CAPTURE_SECURITY_EVENTS', true),
         'capture_cache_keys' => env('LARAOWL_CAPTURE_CACHE_KEYS', true),
         'capture_sql' => env('LARAOWL_CAPTURE_SQL', true),
         'capture_server' => env('LARAOWL_CAPTURE_SERVER', true),

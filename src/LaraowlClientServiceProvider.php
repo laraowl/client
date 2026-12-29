@@ -68,6 +68,7 @@ use Laraowl\Client\Hooks\RequestHandledListener;
 use Laraowl\Client\Hooks\ResponsePreparedListener;
 use Laraowl\Client\Hooks\RouteMatchedListener;
 use Laraowl\Client\Hooks\RouteMiddleware;
+use Laraowl\Client\Hooks\SecurityEventListener;
 use Laraowl\Client\Hooks\TerminatingListener;
 use Laraowl\Client\Http\Middleware\Sample;
 use Laraowl\Client\Records\CacheEvent;
@@ -366,6 +367,9 @@ final class LaraowlClientServiceProvider extends ServiceProvider
          * @see Query
          */
         $events->listen(QueryExecuted::class, (new QueryExecutedListener($core))(...));
+        if ($this->config->get('laraowl.privacy.capture_security_events', true)) {
+            (new SecurityEventListener($core))->register($events);
+        }
 
         /**
          * @see Exception

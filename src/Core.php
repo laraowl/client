@@ -3,6 +3,7 @@
 namespace Laraowl\Client;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\Request;
 use InvalidArgumentException;
 use Laraowl\Client\Contracts\Ingest;
 use Laraowl\Client\Facades\LaraowlClient;
@@ -13,8 +14,15 @@ use Laraowl\Client\Support\Uuid;
 use Throwable;
 use WeakMap;
 
+use function app;
+use function config;
+use function filter_var;
+use function hash_hmac;
+use function is_int;
 use function is_scalar;
+use function is_string;
 use function preg_match;
+use function trim;
 
 /**
  * @template TState of RequestState|CommandState
@@ -101,6 +109,49 @@ final class Core
             'trace_id' => $this->executionState->trace, 'execution_id' => $this->executionState->id(),
             'properties' => (new TelemetryPrivacy)->clean($properties, 0, true),
         ]);
+    }
+
+    /**
+     * @api Record an observed outcome without serializing credentials or the user model.
+     */
+    public function securityEvent(string $name, Authenticatable|int|string|null $subject = null): void
+    {
+        if (! $this->enabled() || $this->paused() || ! $this->sampling() || ! SecurityEvent::supported($name)) {
+            return;
+        }
+
+        try {
+            if (! config('laraowl.privacy.capture_security_events', true)) {
+                return;
+            }
+
+            $event = [
+                't' => 'security-event', 'v' => 1, 'security_event' => $name, 'timestamp' => $this->clock->microtime(),
+                'event_id' => $this->uuid->make(), 'span' => $this->executionState->localSpan,
+                'trace_id' => $this->executionState->trace, 'execution_id' => $this->executionState->id(),
+                'runtime' => 'php',
+            ];
+            if ($this->executionState instanceof RequestState && config('laraowl.privacy.capture_ip', true) && app()->bound('request')) {
+                $request = app('request');
+                if ($request instanceof Request && ($ip = $request->ip()) !== null && filter_var($ip, FILTER_VALIDATE_IP)) {
+                    $event['ip'] = $ip;
+                }
+            }
+
+            $token = config('laraowl.token');
+            $key = config('laraowl.privacy.user_hash_key');
+            if ($subject !== null && is_string($token) && $token !== '' && config('laraowl.privacy.capture_user', true)
+                && config('laraowl.privacy.capture_user_id', true)
+                && (! config('laraowl.privacy.hash_user_id', false) || (is_string($key) && trim($key) !== ''))) {
+                $id = $subject instanceof Authenticatable ? $subject->getAuthIdentifier() : $subject;
+                if (is_int($id) || (is_string($id) && $id !== '')) {
+                    $event['subject_key'] = hash_hmac('sha256', 'laraowl:security:subject:'.$id, $token);
+                }
+            }
+            $this->ingest->write($event);
+        } catch (Throwable) {
+            // A telemetry failure must not affect authentication or report its sensitive context.
+        }
     }
 
     /** @api */

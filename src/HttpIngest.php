@@ -158,6 +158,9 @@ final class HttpIngest implements IngestContract
 
                 return;
             }
+            if ($records === []) {
+                return;
+            }
 
             $job = (new TransmitRecords($records))
                 ->onConnection($connection)
@@ -293,14 +296,21 @@ final class HttpIngest implements IngestContract
             if (is_string($environment) && $environment !== '') {
                 $record['environment'] ??= $environment;
             }
+            if (($record['t'] ?? null) === 'security-event') {
+                $record = SecurityEvent::project($record);
+            }
         }
         unset($record);
 
-        return array_values(array_filter($clean, static fn ($r) => ($r['t'] ?? '') !== 'user' || isset($r['id'])));
+        return array_values(array_filter($clean, static fn ($r) => match ($r['t'] ?? '') {
+            'security-event' => ($options['capture_security_events'] ?? true) && SecurityEvent::supported($r['security_event'] ?? null),
+            'user' => isset($r['id']),
+            default => true,
+        }));
     }
 
     /**
-     * @internal Returns the HTTP status, zero on connection failure, or -1 for a local error.
+     * @internal Returns the HTTP status, 204 if all records were filtered, zero on connection failure, or -1 for a local error.
      *
      * @param  array<int,array<mixed>>  $records
      */
@@ -310,6 +320,11 @@ final class HttpIngest implements IngestContract
         try {
             if (DeliveryPause::active($this->endpoint, $this->token)) {
                 return 403;
+            }
+            $prepared = $this->prepare($records);
+            if ($records !== [] && $prepared === []) {
+                // A privacy change can suppress a complete pending batch.
+                return 204;
             }
             $client = $this->client ??= new Client([
                 'base_uri' => $this->endpoint,
@@ -325,7 +340,7 @@ final class HttpIngest implements IngestContract
                 ],
                 'json' => [
                     'app_url' => $this->app_url === null ? null : (new TelemetryPrivacy)->clean(['url' => $this->app_url])['url'],
-                    'records' => $this->prepare($records),
+                    'records' => $prepared,
                 ],
             ];
             $body = json_encode($options['json'], JSON_THROW_ON_ERROR);
