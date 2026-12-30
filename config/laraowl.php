@@ -18,6 +18,8 @@ return [
         'enabled' => env('LARAOWL_DEPENDENCY_MONITORING', true),
         'runtime' => env('LARAOWL_CAPTURE_RUNTIME_VERSIONS', true),
         'packages' => env('LARAOWL_CAPTURE_DEPENDENCIES', true),
+        'discover' => env('LARAOWL_DISCOVER_PACKAGES', true),
+        'exclude' => array_map('trim', explode(',', (string) env('LARAOWL_EXCLUDE_PACKAGES', ''))),
         'public' => array_map('trim', explode(',', (string) env('LARAOWL_PUBLIC_PACKAGES', ''))),
         'instance' => env('LARAOWL_INSTANCE_ID'),
     ],

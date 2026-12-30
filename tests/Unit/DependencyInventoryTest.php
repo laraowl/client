@@ -2,6 +2,7 @@
 
 namespace Laraowl\Client\Tests\Unit;
 
+use Composer\InstalledVersions;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Foundation\Application;
@@ -17,6 +18,32 @@ use function json_encode;
 
 final class DependencyInventoryTest extends TestCase
 {
+    public function test_discovery_includes_livewire_and_registry_packages_but_respects_denials(): void
+    {
+        $old = Container::getInstance();
+        $raw = InstalledVersions::getRawData();
+        try {
+            $app = new Application(dirname(__DIR__, 2));
+            $app->instance('config', new Repository);
+            $sample = $raw;
+            $sample['versions'] = [
+                'livewire/livewire' => ['pretty_version' => 'v4.4.2'],
+                'example/private' => ['pretty_version' => '1.0.0'],
+                'psr/container' => $raw['versions']['psr/container'],
+            ];
+            InstalledVersions::reload($sample);
+            config(['laraowl.inventory.runtime' => false]);
+            $data = DependencyInventory::collect();
+            self::assertSame(['livewire/livewire', 'psr/container'], array_column($data['items'], 0));
+            self::assertSame(1, $data['omitted']);
+            config(['laraowl.inventory.exclude' => ['livewire/livewire'], 'laraowl.inventory.public' => ['livewire/livewire'], 'laraowl.inventory.discover' => false]);
+            self::assertSame([], DependencyInventory::collect()['items']);
+        } finally {
+            InstalledVersions::reload($raw);
+            Container::setInstance($old);
+        }
+    }
+
     public function test_public_inventory_survives_privacy_and_respects_capture_preferences(): void
     {
         $old = Container::getInstance();

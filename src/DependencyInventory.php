@@ -4,20 +4,22 @@ namespace Laraowl\Client;
 
 use Composer\InstalledVersions;
 use Illuminate\Support\Facades\Cache;
+use ReflectionClass;
 use Throwable;
 
 use function app;
-use function array_column;
 use function array_merge;
 use function base_path;
 use function class_exists;
 use function config;
 use function count;
+use function dirname;
 use function file_get_contents;
 use function get_loaded_extensions;
 use function gethostname;
 use function hash;
 use function in_array;
+use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -31,6 +33,60 @@ use function strtolower;
 /** Scheduler only. No dependency manifest or repository URLs leave this process. */
 final class DependencyInventory
 {
+    // Match the installed version and reference, not just a vendor name.
+    // A private repository, fork or path override must not inherit stale metadata.
+    /**
+     * @param  array<string, array<string, mixed>>  $packages
+     * @return array<string, true>
+     */
+    private static function discovered(array $packages, string $source): array
+    {
+        if (! config('laraowl.inventory.discover', true)) {
+            return [];
+        }
+        $metadata = $packages;
+        if ($source === 'installed') {
+            $file = dirname((string) (new ReflectionClass(InstalledVersions::class))->getFileName()).'/installed.json';
+            $metadata = self::packages($file);
+        }
+        $public = [];
+        foreach ($packages as $name => $item) {
+            $row = $metadata[$name] ?? [];
+            $dist = $row['dist'] ?? [];
+            $origin = $row['source'] ?? [];
+            if (! is_array($dist) || ! is_array($origin)) {
+                continue;
+            }
+            if (($row['notification-url'] ?? null) !== 'https://packagist.org/downloads/'
+                || ($dist['type'] ?? '') === 'path'
+                || ($row['version'] ?? null) !== ($item['pretty_version'] ?? $item['version'] ?? '')
+                || ($source === 'installed' && (! isset($item['reference'])
+                    || $item['reference'] !== ($origin['reference'] ?? $dist['reference'] ?? null)))) {
+                continue;
+            }
+            $public[$name] = true;
+        }
+
+        return $public;
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private static function packages(string $file): array
+    {
+        $data = json_decode((string) @file_get_contents($file), true);
+        $packages = [];
+        if (is_array($data) && is_array($data['packages'] ?? null)) {
+            foreach ($data['packages'] as $row) {
+                if (is_array($row) && is_string($row['name'] ?? null)) {
+                    $packages[$row['name']] = $row;
+                }
+            }
+        }
+
+        return $packages;
+    }
+
+    /** @return array{source:string,ecosystem:string,items:list<array{string,string,string}>,omitted:int} */
     public static function collect(): array
     {
         $items = [];
@@ -56,19 +112,22 @@ final class DependencyInventory
             }
         }
         if (config('laraowl.inventory.packages', true)) {
-            $public = array_merge(['nesbot/carbon', 'laraowl/client', 'guzzlehttp/guzzle', 'symfony/http-foundation', 'symfony/http-kernel', 'symfony/console', 'monolog/monolog', 'laravel/sanctum', 'laravel/passport', 'laravel/tinker', 'league/flysystem', 'phpmailer/phpmailer', 'composer/semver', 'psr/log', 'illuminate/support'], config('laraowl.inventory.public', []));
-            $direct = json_decode((string) @file_get_contents(base_path('composer.json')), true)['require'] ?? [];
+            $public = array_merge(['livewire/livewire', 'nesbot/carbon', 'laraowl/client', 'guzzlehttp/guzzle', 'symfony/http-foundation', 'symfony/http-kernel', 'symfony/console', 'monolog/monolog', 'laravel/sanctum', 'laravel/passport', 'laravel/tinker', 'league/flysystem', 'phpmailer/phpmailer', 'composer/semver', 'psr/log', 'illuminate/support'], (array) config('laraowl.inventory.public', []));
+            $manifest = json_decode((string) @file_get_contents(base_path('composer.json')), true);
+            $direct = is_array($manifest) && is_array($manifest['require'] ?? null) ? $manifest['require'] : [];
             if (class_exists(InstalledVersions::class)) {
-                $packages = InstalledVersions::getRawData()['versions'] ?? [];
+                $packages = InstalledVersions::getRawData()['versions'];
             } else {
                 $source = 'lock';
-                $packages = array_column(json_decode((string) @file_get_contents(base_path('composer.lock')), true)['packages'] ?? [], null, 'name');
+                $packages = self::packages(base_path('composer.lock'));
             }
+            $discovered = self::discovered($packages, $source);
+            $excluded = (array) config('laraowl.inventory.exclude', []);
             foreach ($packages as $name => $info) {
                 if ($name === 'laravel/framework' || ($info['dev_requirement'] ?? false)) {
                     continue;
                 }
-                if (! in_array($name, $public, true)) {
+                if (in_array($name, $excluded, true) || (! isset($discovered[$name]) && ! in_array($name, $public, true))) {
                     $omitted++;
 
                     continue;
@@ -81,6 +140,11 @@ final class DependencyInventory
         return ['source' => $source, 'ecosystem' => 'Packagist', 'items' => $items, 'omitted' => $omitted];
     }
 
+    /**
+     * @template T of State\CommandState|State\RequestState
+     *
+     * @param  Core<T>  $core
+     */
     public static function send(Core $core): void
     {
         if (! config('laraowl.inventory.enabled', true) || ! $core->enabled()) {
@@ -91,9 +155,11 @@ final class DependencyInventory
             if (! $data['items']) {
                 return;
             }
-            $data['instance'] = hash('sha256', config('laraowl.inventory.instance') ?: (gethostname() ?: 'default'));
+            $instance = config('laraowl.inventory.instance');
+            $token = config('laraowl.token');
+            $data['instance'] = hash('sha256', is_string($instance) && $instance !== '' ? $instance : (gethostname() ?: 'default'));
             $data['digest'] = hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
-            $key = 'laraowl:inventory:'.hash('sha256', config('laraowl.token').$data['instance'].json_encode(config('laraowl.environment')));
+            $key = 'laraowl:inventory:'.hash('sha256', (is_string($token) ? $token : '').$data['instance'].json_encode(config('laraowl.environment')));
             try {
                 if (Cache::get($key) === $data['digest']) {
                     unset($data['items']);

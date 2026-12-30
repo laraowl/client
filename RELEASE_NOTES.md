@@ -1,5 +1,7 @@
 # LaraOwl PHP SDK v1.4.0
 
+The PHP SDK now includes Livewire and discovers public packages from local Composer metadata. It checks the Packagist notification URL and matches the installed reference and version. No registry request is made. This is a metadata signal, not proof of origin. For private mirrors or forks, set `LARAOWL_DISCOVER_PACKAGES=false` to use only built-in and explicitly approved names. Use `LARAOWL_EXCLUDE_PACKAGES` for comma-separated exact package names to omit, including built-in packages. Runtime and framework reporting are configured separately. Issue and notification thresholds are managed on the v1.5.0 receiver.
+
 ## What changed
 
 - Laravel now reports supported login outcomes, lockouts, password resets, session invalidation, authorization denials and rate limits. Fortify and Spatie Permission events add coverage when the application dispatches them. Use the manual API for custom outcomes once per event.

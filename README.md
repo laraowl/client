@@ -86,6 +86,8 @@ The SDK reads Composer's installed versions and uses `composer.lock` only as a f
 
 Leave `LARAOWL_INSTANCE_ID` unset to use the hostname. For changing hostnames, assign a stable, distinct value to each concurrent replica of the same service, such as `web-01` and `web-02`. The inventory sends a SHA-256 digest of the identifier. Avoid secrets and customer data in this value.
 
+The PHP SDK now includes Livewire and discovers public packages from local Composer metadata. It checks the Packagist notification URL and matches the installed reference and version. No registry request is made. This is a metadata signal, not proof of origin. For private mirrors or forks, set `LARAOWL_DISCOVER_PACKAGES=false` to use only built-in and explicitly approved names. Use `LARAOWL_EXCLUDE_PACKAGES` for comma-separated exact package names to omit, including built-in packages. Runtime and framework reporting are configured separately. Issue and notification thresholds are managed on the v1.5.0 receiver.
+
 An unchanged inventory can send a heartbeat instead of the package list for up to 24 hours. Check **Insights → Dependencies** after the first scheduled report. The receiving server matches reported versions against its local advisory feeds. Missing coverage cannot establish that an application is free of vulnerabilities.
 
 ## Security events
