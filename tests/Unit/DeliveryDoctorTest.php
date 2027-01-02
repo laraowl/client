@@ -12,6 +12,7 @@ use ReflectionMethod;
 use Symfony\Component\Console\Tester\CommandTester;
 
 use function bin2hex;
+use function config;
 use function extension_loaded;
 use function fclose;
 use function fgets;
@@ -179,7 +180,7 @@ final class DeliveryDoctorTest extends TestCase
             $command->setLaravel($app);
             $tester = new CommandTester($command);
             $read = function () use ($tester) {
-                self::assertSame(0, $tester->execute(['--json' => true]));
+                self::assertSame(config('laraowl.enabled', true) ? 0 : 1, $tester->execute(['--json' => true]));
                 self::assertStringNotContainsString(self::TOKEN, $tester->getDisplay());
                 self::assertStringNotContainsString('private-event', $tester->getDisplay());
 
@@ -201,11 +202,12 @@ final class DeliveryDoctorTest extends TestCase
             self::assertSame(4, $status['sent']);
             self::assertSame(2, $status['dropped']);
             $config->set('laraowl.ingest.async', false);
-            self::assertSame(['mode' => 'direct'], $read());
+            self::assertSame('direct', $read()['mode']);
+            $config->set('queue.connections.redis', ['driver' => 'redis']);
             $config->set('laraowl.queue.connection', 'redis');
-            self::assertSame(['mode' => 'queue'], $read());
+            self::assertSame('queue', $read()['mode']);
             $config->set('laraowl.enabled', false);
-            self::assertSame(['mode' => 'disabled'], $read());
+            self::assertSame('disabled', $read()['mode']);
         } finally {
             Container::setInstance($prior);
         }
