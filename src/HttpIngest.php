@@ -71,6 +71,7 @@ final class HttpIngest implements IngestContract
         private ?string $autoPath = null,
         private int $capacity = 5000,
         private bool $persist = false,
+        private int $maxBytes = AutoDelivery::DEFAULT_MAX_BYTES,
     ) {
         //
     }
@@ -183,7 +184,7 @@ final class HttpIngest implements IngestContract
 
         if ($this->autoPath !== null && AutoDelivery::enqueue(
             $this->autoPath, $this->endpoint, $this->token, $this->timeout,
-            $this->capacity, $this->persist, $this->prepare($records)
+            $this->capacity, $this->persist, $this->prepare($records), $this->maxBytes
         )) {
             return;
         }

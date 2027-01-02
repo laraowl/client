@@ -93,6 +93,7 @@ return [
     'ingest' => [
         'timeout' => (float) env('LARAOWL_INGEST_TIMEOUT', 5.0),
         'buffer_size' => (int) env('LARAOWL_INGEST_BUFFER', 5000),
+        'max_bytes' => (int) env('LARAOWL_INGEST_MAX_BYTES', 16777216),
         'async' => env('LARAOWL_INGEST_ASYNC', true),
         'spool' => env('LARAOWL_INGEST_SPOOL'),
     ],

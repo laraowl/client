@@ -4,10 +4,12 @@ namespace Laraowl\Client;
 
 use CurlMultiHandle;
 use PDO;
+use RuntimeException;
 use Throwable;
 
 use function array_column;
 use function bin2hex;
+use function ceil;
 use function count;
 use function ctype_digit;
 use function curl_getinfo;
@@ -33,6 +35,7 @@ use function hash;
 use function implode;
 use function is_dir;
 use function is_executable;
+use function is_file;
 use function is_link;
 use function is_resource;
 use function is_string;
@@ -62,9 +65,67 @@ use function usleep;
  */
 final class AutoDelivery
 {
+    public const DEFAULT_MAX_BYTES = 16777216;
+
     private const BATCH = 500;
 
     private const BYTES = 4194304;
+
+    public static function byteLimit(int $bytes): int
+    {
+        return $bytes > 0 ? $bytes : self::DEFAULT_MAX_BYTES;
+    }
+
+    private static function directory(string $base, string $endpoint, string $token): string
+    {
+        return rtrim($base, '/').'/php-'.hash('sha256', $endpoint."\0".$token);
+    }
+
+    private static function cooldown(PDO $db): float
+    {
+        $table = $db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cooldown'");
+        if (! $table || ! $table->fetchColumn()) {
+            return 0;
+        }
+
+        $read = $db->prepare('SELECT until FROM cooldown WHERE id=1');
+        $read->execute();
+
+        return (float) $read->fetchColumn();
+    }
+
+    /** @return array{pending:int,bytes:int,oldest_seconds:?int,sent:int,dropped:int,last_status:?int,cooldown_seconds:int} */
+    public static function status(string $base, string $endpoint, string $token): array
+    {
+        $dir = self::directory($base, $endpoint, $token);
+        $file = $dir.'/outbox.sqlite';
+        if (is_link($dir) || is_link($file)) {
+            throw new RuntimeException('Invalid outbox path.');
+        }
+        if (! is_file($file)) {
+            return ['pending' => 0, 'bytes' => 0, 'oldest_seconds' => null, 'sent' => 0, 'dropped' => 0, 'last_status' => null, 'cooldown_seconds' => 0];
+        }
+        $db = new PDO('sqlite:'.$file, null, null, [PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $db->exec('PRAGMA busy_timeout=500');
+        $db->beginTransaction();
+        $query = $db->prepare('SELECT pending, total, oldest, sent, dropped, requests, last_status
+            FROM counters CROSS JOIN (
+                SELECT COUNT(*) AS pending, COALESCE(SUM(bytes),0) AS total, MIN(created) AS oldest FROM events
+            ) WHERE counters.id=1');
+        $query->execute();
+        /** @var array{int,int,float|null,int,int,int,int} $row */
+        $row = $query->fetch(PDO::FETCH_NUM);
+        $query->closeCursor();
+        $now = microtime(true);
+
+        return [
+            'pending' => $row[0], 'bytes' => $row[1],
+            'oldest_seconds' => $row[2] === null ? null : max(0, (int) ($now - $row[2])),
+            'sent' => $row[3], 'dropped' => $row[4],
+            'last_status' => $row[5] ? $row[6] : null,
+            'cooldown_seconds' => max(0, (int) ceil(self::cooldown($db) - $now)),
+        ];
+    }
 
     private static function open(string $dir): PDO
     {
@@ -81,7 +142,7 @@ final class AutoDelivery
     }
 
     /** @param list<array<mixed>> $records */
-    public static function enqueue(string $base, string $endpoint, string $token, float $timeout, int $capacity, bool $persist, array $records): bool
+    public static function enqueue(string $base, string $endpoint, string $token, float $timeout, int $capacity, bool $persist, array $records, int $maxBytes = self::DEFAULT_MAX_BYTES): bool
     {
         if (! $records) {
             return true;
@@ -95,15 +156,20 @@ final class AutoDelivery
         }
 
         try {
-            $dir = rtrim($base, '/').'/php-'.hash('sha256', $endpoint."\0".$token);
+            $dir = self::directory($base, $endpoint, $token);
             if ((! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) || is_link($dir) || (fileperms($dir) & 0077)) {
                 return false;
             }
+            $maxBytes = self::byteLimit($maxBytes);
             $rows = [];
             $size = 0;
             foreach ($records as $record) {
                 $json = json_encode($record, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION);
-                if (strlen($json) > self::BYTES || ($size += strlen($json)) > 16777216) {
+                $size += strlen($json);
+                if ($size > $maxBytes) {
+                    break;
+                }
+                if (strlen($json) > self::BYTES) {
                     return false;
                 }
                 $rows[] = $json;
@@ -115,9 +181,9 @@ final class AutoDelivery
             /** @var array{int,int} $totals */
             $totals = $usage->fetch(PDO::FETCH_NUM);
             $usage->closeCursor();
-            if ($capacity < $totals[0] + count($rows) || $totals[1] + $size > 16777216) {
+            if ($capacity < $totals[0] + count($rows) || $maxBytes < $totals[1] + $size) {
                 // Avoid moving backpressure into request workers when the sender is full.
-                $db->prepare('UPDATE counters SET dropped=dropped+?')->execute([count($rows)]);
+                $db->prepare('UPDATE counters SET dropped=dropped+?')->execute([count($records)]);
                 $rows = [];
             }
             $insert = $db->prepare('INSERT INTO events (payload,bytes,created) VALUES (?,?,?)');
@@ -171,9 +237,17 @@ final class AutoDelivery
         }
         $db = self::open($settings['dir']);
         $db->exec('PRAGMA busy_timeout=3000');
+        $until = min(microtime(true) + 300, self::cooldown($db));
         $plain = false;
         $multi = curl_multi_init();
         while (true) {
+            // Only the sender waits. Keep SQLite unlocked for incoming requests.
+            $wait = $until > 0 ? $until - microtime(true) : 0;
+            if ($wait > 0) {
+                usleep((int) (min(1, $wait) * 1000000));
+
+                continue;
+            }
             $db->exec('BEGIN IMMEDIATE');
             $now = microtime(true);
             $expired = $db->prepare('DELETE FROM events WHERE created < ?');
@@ -205,7 +279,10 @@ final class AutoDelivery
 
                 continue;
             }
-            self::transmit($db, $multi, $settings, $work, $plain);
+            $retryAfter = self::transmit($db, $multi, $settings, $work, $plain);
+            if ($retryAfter !== null || $until > 0) {
+                $until = self::backoff($db, $retryAfter, microtime(true));
+            }
         }
         curl_multi_close($multi);
     }
@@ -252,7 +329,7 @@ final class AutoDelivery
 
     /** @param array{dir:string,url:string,token:string,timeout:float,persist:bool} $settings
      * @param list<array{string,string,int}> $work */
-    private static function transmit(PDO $db, CurlMultiHandle $multi, array $settings, array $work, bool &$plain): void
+    private static function transmit(PDO $db, CurlMultiHandle $multi, array $settings, array $work, bool &$plain): ?int
     {
         $handles = [];
         $delays = [];
@@ -290,10 +367,14 @@ final class AutoDelivery
         while ($info = curl_multi_info_read($multi)) {
             $results[spl_object_id($info['handle'])] = $info['result'];
         }
+        $retryAfter = null;
         foreach ($handles as [$ch, $id, $attempt, $compressed]) {
             $code = ($results[spl_object_id($ch)] ?? null) === CURLE_OK ? curl_getinfo($ch, CURLINFO_RESPONSE_CODE) : 0;
             $elapsed = (int) (curl_getinfo($ch, CURLINFO_TOTAL_TIME) * 1000);
             curl_multi_remove_handle($multi, $ch);
+            if ($code === 0 || $code === 408 || $code === 429 || $code >= 500) {
+                $retryAfter = max($retryAfter ?? 0, $delays[$id] ?? 0);
+            }
             $db->exec('BEGIN IMMEDIATE');
             $db->prepare('UPDATE counters SET requests=requests+1,gzip=gzip+?,last_status=?,max_ms=max(max_ms,CAST(? AS INTEGER))')->execute([(int) $compressed, $code, $elapsed]);
             if ($compressed && $code === 415) {
@@ -309,5 +390,27 @@ final class AutoDelivery
             }
             $db->exec('COMMIT');
         }
+
+        return $retryAfter;
+    }
+
+    // Both in-flight requests belong to one round. A failure on either one
+    // pauses new batches as well as retries for this endpoint and token.
+    private static function backoff(PDO $db, ?int $retryAfter, float $now): float
+    {
+        if ($retryAfter === null) {
+            $db->exec('DELETE FROM cooldown');
+
+            return 0;
+        }
+        $db->exec('CREATE TABLE IF NOT EXISTS cooldown (id INTEGER PRIMARY KEY, failures INTEGER NOT NULL, until REAL NOT NULL)');
+        $read = $db->prepare('SELECT failures FROM cooldown WHERE id=1');
+        $read->execute();
+        $failures = min(7, (int) $read->fetchColumn() + 1);
+        $read->closeCursor();
+        $until = $now + max(min(300, $retryAfter), min(60, 2 ** ($failures - 1)));
+        $db->prepare('INSERT OR REPLACE INTO cooldown VALUES (1,?,?)')->execute([$failures, $until]);
+
+        return $until;
     }
 }

@@ -131,7 +131,8 @@ The sender targets 500 events or one second from the oldest event, with up to tw
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `LARAOWL_INGEST_BUFFER` | 5000 | Local handoff capacity, also capped at 16 MiB of encoded records. Excess records are dropped. |
+| `LARAOWL_INGEST_BUFFER` | 5000 | Maximum pending events in the automatic outbox. |
+| `LARAOWL_INGEST_MAX_BYTES` | 16777216 | Maximum encoded payload bytes per outbox (16 MiB). Non-positive values use the default. |
 | `LARAOWL_INGEST_TIMEOUT` | 5 | Seconds per delivery attempt. |
 | `LARAOWL_INGEST_ASYNC` | true | Set to false to send directly and avoid the local handoff. |
 | `LARAOWL_INGEST_SPOOL` | unset | Optional private directory for longer outage recovery, up to 20 attempts. |
@@ -139,6 +140,24 @@ The sender targets 500 events or one second from the oldest event, with up to tw
 | `LARAOWL_QUEUE_RETRY` | false | Enables up to 20 attempts for the explicit Laravel queue. |
 
 The outbox contains filtered telemetry. Keep its directory off the public web root. The automatic sender expires unsent rows after five minutes, or after 24 hours with an explicit spool. A later request can restart a stopped sender. Review access and retention when rotating tokens, which isolate outboxes by destination and token. Monitor application queue depth separately with `LARAOWL_MONITOR_QUEUES`.
+
+The sender pauses all batches in the same local outbox after a network failure, HTTP 408, 429 or 5xx. Consecutive failed rounds wait 1, 2, 4, 8, 16, 32 and then 60 seconds. A longer `Retry-After` can extend the pause up to 300 seconds. A round without transient errors resets the backoff. New requests can still enqueue during the pause. Each endpoint and token pair has its own outbox.
+
+When either capacity limit would be exceeded, the SDK drops the incoming group and counts its records. Lowering the limit does not delete pending events. SQLite indexes, file overhead and unused pages are outside the byte budget. Restart long-running workers and refresh cached configuration after changing settings.
+
+### Inspect automatic delivery
+
+Run these commands in the monitored Laravel application on the host you want to inspect.
+
+```bash
+php artisan laraowl:doctor
+php artisan laraowl:doctor --json
+```
+
+The report reads the local outbox without sending data or showing event contents, tokens or paths. It shows pending records, encoded bytes, the configured byte limit, age of the oldest record in seconds, cumulative sent and dropped counts, last HTTP status (0 for a transport error) and remaining cooldown. No existing outbox means zero pending records. The mode reflects configuration, not a server connectivity test. Direct delivery, disabled monitoring and Laravel queues have no automatic outbox report.
+
+Thanks to [S M Rishad (@rishadblack)](https://github.com/laraowl/client/pull/8) for the offline delivery proposal that inspired these improvements to the SQLite sender.
+
 
 ## Development
 

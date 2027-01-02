@@ -150,7 +150,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
      *         redact_fields?: string[],
      *         redact_headers?: string[],
      *     },
-     *     ingest?: array{ timeout?: float|int, buffer_size?: int, async?: bool, spool?: string|null },
+     *     ingest?: array{ timeout?: float|int, buffer_size?: int, max_bytes?: int, async?: bool, spool?: string|null },
      *  }
      */
     private array $laraowlConfig;
@@ -267,6 +267,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
                 autoPath: ($this->laraowlConfig['ingest']['async'] ?? true)
                     ? (($this->laraowlConfig['ingest']['spool'] ?? null) ?: $this->app->storagePath('framework/laraowl')) : null,
                 capacity: max(1, min(65536, $this->laraowlConfig['ingest']['buffer_size'] ?? 5000)),
+                maxBytes: AutoDelivery::byteLimit($this->laraowlConfig['ingest']['max_bytes'] ?? 0),
                 persist: ! empty($this->laraowlConfig['ingest']['spool']),
                 buffer: new RecordsBuffer(
                     length: max(1, min(500, $this->laraowlConfig['ingest']['buffer_size'] ?? 500)),
@@ -330,6 +331,7 @@ final class LaraowlClientServiceProvider extends ServiceProvider
     {
         $this->commands([
             Console\InstallCommand::class,
+            Console\DoctorCommand::class,
             Console\FlushFlows::class,
         ]);
     }
