@@ -33,8 +33,31 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - env:
+      - name: Publish release unless already published
+        shell: bash
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file RELEASE_NOTES.md
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a release tag in vX.Y.Z format."
+            exit 1
+          fi
+
+          published_tag() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"$tag\" and .draft == false) | .tag_name"
+          }
+
+          existing=$(published_tag)
+          if [[ "$existing" == "$tag" ]]; then
+            echo "Release $tag already exists. Keeping its notes and assets."
+            exit 0
+          fi
+
+          if ! gh release create "$tag" --verify-tag --notes-file RELEASE_NOTES.md; then
+            # A maintainer may have published the release after the first check.
+            existing=$(published_tag)
+            [[ "$existing" == "$tag" ]] || exit 1
+            echo "Confirmed release $tag was published concurrently."
+          fi
