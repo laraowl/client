@@ -145,14 +145,21 @@ The sender pauses all batches in the same local outbox after a network failure, 
 
 When either capacity limit would be exceeded, the SDK drops the incoming group and counts its records. Lowering the limit does not delete pending events. SQLite indexes, file overhead and unused pages are outside the byte budget. Restart long-running workers and refresh cached configuration after changing settings.
 
-### Inspect automatic delivery
+### Diagnose an empty dashboard
 
 Run these commands in the monitored Laravel application on the host you want to inspect.
 
 ```bash
 php artisan laraowl:doctor
-php artisan laraowl:doctor --json
+php artisan laraowl:doctor --test
+php artisan laraowl:doctor --test --report > doctor.json
 ```
+
+Without `--test`, Doctor stays offline. Add `--test` to check connectivity and the project key. It sends one empty POST to `/api/records` with a deliberately invalid batch ID. The current receiver authenticates before returning HTTP 422 with `Invalid batch ID.` Only that response confirms the key. Redirects are never followed. An unrecognized response leaves authentication unverified.
+
+No test event enters project statistics. `processing: unverified` means the check cannot confirm intake limits, queue processing, storage or dashboard visibility. If the key works, check the project and time range, delivery backlog and receiver workers.
+
+`--report` and `--json` print JSON without the token, destination, local paths, response body or customer records. Redirect stdout to save it. A `problem_` entry exits with code 1. Warnings flag settings worth reviewing, including zero sampling.
 
 The report reads the local outbox without sending data or showing event contents, tokens or paths. It shows pending records, encoded bytes, the configured byte limit, age of the oldest record in seconds, cumulative sent and dropped counts, last HTTP status (0 for a transport error) and remaining cooldown. No existing outbox means zero pending records. The mode reflects configuration, not a server connectivity test. Direct delivery, disabled monitoring and Laravel queues have no automatic outbox report.
 
