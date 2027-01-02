@@ -1,6 +1,6 @@
 # LaraOwl for Laravel
 
-> **Upgrading to v1.4.0?** [Follow the upgrade checklist](RELEASE_NOTES.md#upgrade-from-v130). Update Community to v1.5.0 and migrate first, or confirm Cloud accepts security events and inventory. On older receivers, set both `LARAOWL_CAPTURE_SECURITY_EVENTS=false` and `LARAOWL_DEPENDENCY_MONITORING=false` before upgrading. Older servers may reject mixed batches.
+> **Upgrading to v1.4.1?** [Follow the upgrade checklist](RELEASE_NOTES.md#upgrade-from-v140). Doctor needs no server upgrade. If you are upgrading from before v1.4.0, check the earlier receiver requirements in the release notes first.
 
 `laraowl/client` connects a Laravel application to LaraOwl. Follow a request from its route to the queries, cache operations, outgoing HTTP calls and exceptions it triggered. The client also tracks jobs, commands, scheduled tasks, mail and notifications.
 

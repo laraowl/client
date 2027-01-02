@@ -1,3 +1,30 @@
+# LaraOwl PHP SDK v1.4.1
+
+## LaraOwl Doctor
+
+Run `php artisan laraowl:doctor` in the monitored Laravel application to check cached configuration, sampling and delivery mode. For automatic delivery, inspect the oldest pending record, sent and dropped counts, last HTTP status and remaining retry delay.
+
+The SQLite sender now shares retry delays across processes, respects bounded Retry-After delays and preserves batch IDs across retries. Set `LARAOWL_INGEST_MAX_BYTES` to change the default 16 MiB encoded outbox limit. The record count limit still applies. Thanks to [S M Rishad (@rishadblack)](https://github.com/laraowl/client/pull/8) for the offline delivery proposal.
+
+Doctor works offline by default. With `--test`, it sends an empty batch with a deliberately invalid ID. The expected HTTP 422 response confirms that the receiver accepted the project key. This check creates no monitoring event and cannot confirm processing or dashboard visibility. No Cloud or Community upgrade is required for Doctor. Older receivers may return an unrecognized response.
+
+## Upgrade from v1.4.0
+
+Review the Carbon compatibility notes below before updating. In the monitored Laravel application, run
+
+```sh
+composer require 'laraowl/client:^1.4.1' --with-all-dependencies
+composer show laraowl/client
+php artisan laraowl:doctor
+php artisan laraowl:doctor --test --report > doctor.json
+```
+
+If you published the configuration, merge `ingest.max_bytes` from the package defaults. Rebuild cached configuration if you use it and restart long-running workers before checking their environment. Keep the existing outbox directory. The connection check needs PHP cURL.
+
+Review the [Doctor guide](https://docs.laraowl.com/sdks/doctor) for suggested fixes. The JSON report omits credentials, local paths, server URLs and event payloads. If you are skipping releases, also review the earlier receiver requirements below.
+
+---
+
 # LaraOwl PHP SDK v1.4.0
 
 The PHP SDK now includes Livewire and discovers public packages from local Composer metadata. It checks the Packagist notification URL and matches the installed reference and version. No registry request is made. This is a metadata signal, not proof of origin. For private mirrors or forks, set `LARAOWL_DISCOVER_PACKAGES=false` to use only built-in and explicitly approved names. Use `LARAOWL_EXCLUDE_PACKAGES` for comma-separated exact package names to omit, including built-in packages. Runtime and framework reporting are configured separately. Issue and notification thresholds are managed on the v1.5.0 receiver.
